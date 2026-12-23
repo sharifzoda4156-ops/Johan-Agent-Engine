@@ -1,0 +1,6 @@
+{
+  "name": "webhooks",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test js/test/*.test.js && cd python && sh -c 'if command -v python3 >/dev/null 2>&1; then exec python3 -m unittest -v; else exec python -m unittest -v; fi'" }
+}
