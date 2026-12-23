@@ -1,0 +1,10 @@
+{
+  "name": "stockd",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test test/*.test.js && cd python && python3 -m unittest"
+  }
+}
