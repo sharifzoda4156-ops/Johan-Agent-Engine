@@ -1,3 +1,68 @@
+# gridbook
+
+Электронная таблица без окна: книга с листами и формулами, библиотека на Node.js 22+, команда для терминала и независимая сверка на Python 3.11+. Зависимостей нет.
+
+```
+node src/cli.js budget.json set 'Sheet1!A1' 100
+node src/cli.js budget.json set 'Sheet1!A2' '=A1*1.2'
+node src/cli.js budget.json apply '{"op":"insertRows","sheet":"Sheet1","at":1}'
+node src/cli.js budget.json show            # ещё: get, csv, undo, redo
+npm test                                    # тесты Node.js и Python
+cd python && python3 -m gridcheck ФАЙЛ      # сверка файла версии 2
+```
+
+## Библиотека
+
+```js
+import { createBook, openBook } from './src/book.js';
+
+const book = createBook({ onEvaluate: (sheet, addr) => {} });
+book.apply({ op: 'set', at: 'Sheet1!A1', input: '=0.1+0.2' }); // { rev: 1, ops: [...] }
+book.get('Sheet1!A1');      // { input: '=0.1+0.2', type: 'number', value: '0.3' }
+book.apply({ op: 'set', at: 'Sheet1!A1', input: '2' }, { base: 0 }); // правка со старой ревизии
+book.undo();
+book.save('book.json');
+```
+
+Ещё есть `rev`, `redo()`, `display(at)`, `cells(sheet)`, `sheets()`, `names()`. Ошибки — `BookError` с полем `code`.
+
+| Операция | Поля |
+|---|---|
+| `set` | `at`, `input` |
+| `insertRows`, `deleteRows` | `sheet`, `at` (строка), `count` |
+| `insertCols`, `deleteCols` | `sheet`, `at` (столбец), `count` |
+| `copy`, `move` | `from`, `to` |
+| `addSheet` | `name`, `index` |
+| `renameSheet` | `sheet`, `name` |
+| `removeSheet` | `sheet` |
+| `defineName` | `name`, `ref` |
+| `removeName` | `name` |
+
+Адреса всегда с листом и без `$`: `Sheet1!B2`, `'Мой лист'!A1:C3`. Массив операций применяется целиком или никак.
+
+Коды ошибок: `VALIDATION`, `BAD_FORMULA`, `NO_SHEET`, `SHEET_EXISTS`, `LAST_SHEET`, `NO_NAME`, `LIMIT`, `CONFLICT`, `BAD_BASE`, `STALE_BASE`, `NOTHING_TO_UNDO`, `NOTHING_TO_REDO`, `BAD_FILE`.
+
+## Устройство
+
+| Модуль | Что делает |
+|---|---|
+| `src/book.js` | публичный интерфейс: чтение, пачки, отмена, повтор |
+| `src/ops.js` | проверка и выполнение операций |
+| `src/rebase.js` | перенос операции с устаревшей ревизии |
+| `src/model.js` | содержимое, обратимые действия, пересчёт |
+| `src/graph.js` | зависимости и циклы |
+| `src/sheet.js`, `src/coords.js` | ячейки листа и адреса |
+| `src/formula.js` | разбор формул и канонический вид |
+| `src/refs.js` | перестройка ссылок |
+| `src/evaluator.js`, `src/functions.js`, `src/values.js`, `src/decimal.js` | вычисление |
+| `src/storage.js` | файл книги |
+| `src/csv.js`, `src/render.js`, `src/cli.js` | выгрузка, показ, команда |
+| `python/gridcheck/` | сверка: свой разбор и своё вычисление |
+
+Правила значений и функций — `docs/functions.md`, файл книги — `docs/format.md`. Пример книги (старого формата): `examples/budget.json`.
+
+---
+
 # Johan Agent Engine ,- тестовые задания
 
 Публичный учебный репозиторий для **проверки нашего агента Johan** на небольших самостоятельных проектах. Здесь мы публикуем технические задания и критерии приёмки, а затем оцениваем качество реализации, обработку сбоев, тестирование и подготовленные агентом PR.
