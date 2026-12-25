@@ -1,151 +1,133 @@
-import { cellName, compareCells, parseAddress, parseCell } from './address.js';
+// Книга — публичный интерфейс: чтение, пачки операций, отмена, файл.
+import { cellKey, keyName } from './coords.js';
 import { BookError } from './errors.js';
-import { Evaluator } from './evaluator.js';
-import { parse } from './parser.js';
-import { renameInFormula, shiftRows } from './shift.js';
+import { compareText, plain, toText, typeOf } from './values.js';
+import { parseAddress } from './formula.js';
+import { Model, inverse, nameText } from './model.js';
+import { execute, parseOp } from './ops.js';
+import { invertChange } from './refs.js';
 import { readFile, writeFile } from './storage.js';
-import { parseInput, toText, typeOf } from './values.js';
+import { Sheet } from './sheet.js';
 
-/**
- * Книга: листы с ячейками. Ячейка хранит введённое: число, текст, логическое значение
- * или формулу строкой с `=` в начале.
- */
 export class Book {
-  constructor() {
-    this.data = { sheets: [{ name: 'Sheet1', cells: {} }], names: {} };
-    this.evaluator = new Evaluator(this);
-    this.last = null; // состояние до последней правки
+  #model;
+  #rev = 0;
+  #done = []; // {p: действия, g: правки адресов}
+  #undone = [];
+
+  constructor(model) {
+    this.#model = model;
+  }
+
+  get rev() {
+    return this.#rev;
   }
 
   // ---- чтение
 
-  sheets() {
-    return this.data.sheets.map((s) => s.name);
+  #need(name) {
+    const sheet = this.#model.sheet(name);
+    if (!sheet) throw new BookError('NO_SHEET', `нет листа ${name}`);
+    return sheet;
   }
 
-  sheetCells(name) {
-    return this.data.sheets.find((s) => s.name === name)?.cells;
+  #value(at) {
+    const ref = parseAddress(at);
+    if (!ref || ref.b) throw new BookError('VALIDATION', `неверный адрес: ${at}`);
+    const cell = this.#need(ref.sheet).cells.get(cellKey(ref.a.r, ref.a.c));
+    return { input: cell?.input ?? '', value: cell?.value ?? null };
   }
 
-  nameRef(name) {
-    return this.data.names[name];
-  }
-
-  names() {
-    return Object.keys(this.data.names).sort().map((name) => ({ name, ref: this.data.names[name] }));
+  get(at) {
+    const { input, value } = this.#value(at);
+    return { input, type: typeOf(value), value: plain(value) };
   }
 
   /** Значение так, как его видит человек. */
   display(at) {
-    const { sheet, addr } = parseAddress(at);
-    this.#need(sheet);
-    return toText(this.evaluator.value(sheet, addr));
-  }
-
-  get(at) {
-    const { sheet, addr } = parseAddress(at);
-    this.#need(sheet);
-    const raw = this.sheetCells(sheet)[addr];
-    const value = this.evaluator.value(sheet, addr);
-    return { input: raw === undefined ? '' : toText(raw), type: typeOf(value), value: toText(value) };
+    return toText(this.#value(at).value);
   }
 
   /** Заполненные ячейки листа построчно. */
-  cells(sheet) {
-    this.#need(sheet);
-    const cells = this.sheetCells(sheet);
-    return Object.keys(cells).sort(compareCells).map((addr) => {
-      const value = this.evaluator.value(sheet, addr);
-      return { at: addr, input: toText(cells[addr]), type: typeOf(value), value: toText(value), text: toText(value) };
+  cells(name) {
+    const sheet = this.#need(name);
+    return sheet.keys.map((key) => {
+      const { input, value } = sheet.cells.get(key);
+      return { at: keyName(key), input, type: typeOf(value), value: plain(value), text: toText(value) };
     });
+  }
+
+  sheets() {
+    return this.#model.sheets.map((s) => s.name);
+  }
+
+  names() {
+    return [...this.#model.names.keys()].sort(compareText).map((name) => ({ name, ref: nameText(this.#model.names.get(name)) }));
   }
 
   // ---- правка
 
-  /** Применяет операцию или список операций. */
   apply(ops) {
-    this.last = structuredClone(this.data.sheets);
-    for (const op of Array.isArray(ops) ? ops : [ops]) this.#applyOne(op);
-    this.evaluator = new Evaluator(this);
+    const list = Array.isArray(ops) ? ops : [ops];
+    if (!list.length) throw new BookError('VALIDATION', 'пустая пачка');
+    const parsed = list.map(parseOp);
+    const journal = [];
+    const results = [];
+    try {
+      for (const op of parsed) results.push(execute(this.#model, journal, op));
+    } catch (e) {
+      this.#model.rollback(journal);
+      throw e;
+    }
+    const changes = results.flatMap((r) => (r.change ? [r.change] : []));
+    this.#done.push({ p: journal.map(([action]) => action), g: changes });
+    this.#undone = [];
+    this.#commit(changes);
+    return { rev: this.#rev, ops: results.map((r) => r.op) };
+  }
+
+  /** Пересчитывает и заводит новую ревизию; `changes` — как она сдвинула адреса. */
+  #commit(changes) {
+    this.#rev++;
+    this.#model.recalculate();
+  }
+
+  #replay(actions) {
+    const journal = [];
+    for (const action of actions) this.#model.perform(action, journal);
   }
 
   undo() {
-    if (!this.last) throw new BookError('NOTHING_TO_UNDO', 'нечего отменять');
-    this.data.sheets = this.last;
-    this.last = null;
+    const entry = this.#done.pop();
+    if (!entry) throw new BookError('NOTHING_TO_UNDO', 'нечего отменять');
+    this.#replay(entry.p.map(inverse).reverse());
+    this.#undone.push(entry);
+    this.#commit(entry.g.map(invertChange).reverse());
+    return { rev: this.#rev };
   }
 
-  #applyOne(op) {
-    switch (op.op) {
-      case 'set': return this.#set(op);
-      case 'insertRows': return this.#shift(op.sheet, op.at, op.count ?? 1);
-      case 'deleteRows': return this.#shift(op.sheet, op.at, -(op.count ?? 1));
-      case 'addSheet':
-        if (this.sheetCells(op.name)) throw new BookError('SHEET_EXISTS', `лист ${op.name} уже есть`);
-        this.data.sheets.push({ name: op.name, cells: {} });
-        return undefined;
-      case 'renameSheet': return this.#rename(op);
-      case 'defineName':
-        parseAddress(op.ref.split(':')[0]);
-        this.data.names[op.name] = op.ref;
-        return undefined;
-      default: throw new BookError('VALIDATION', `неизвестная операция ${op.op}`);
-    }
-  }
-
-  #set({ at, input }) {
-    const { sheet, addr } = parseAddress(at);
-    this.#need(sheet);
-    const cells = this.sheetCells(sheet);
-    if (input === '') delete cells[addr];
-    else if (input[0] === '=') {
-      parse(input);
-      cells[addr] = input;
-    } else cells[addr] = parseInput(input);
-  }
-
-  #shift(target, at, delta) {
-    this.#need(target);
-    for (const sheet of this.data.sheets) {
-      for (const [addr, raw] of Object.entries(sheet.cells)) {
-        if (typeof raw === 'string' && raw[0] === '=') sheet.cells[addr] = shiftRows(raw, sheet.name, target, at, delta);
-      }
-    }
-    const moved = {};
-    for (const [addr, raw] of Object.entries(this.sheetCells(target))) {
-      const { row, col } = parseCell(addr);
-      if (row < at) moved[addr] = raw;
-      else if (delta > 0 || row >= at - delta) moved[cellName({ row: row + delta, col })] = raw;
-    }
-    this.data.sheets.find((s) => s.name === target).cells = moved;
-  }
-
-  #rename({ sheet, name }) {
-    this.#need(sheet);
-    if (this.sheetCells(name)) throw new BookError('SHEET_EXISTS', `лист ${name} уже есть`);
-    this.data.sheets.find((s) => s.name === sheet).name = name;
-    for (const { cells } of this.data.sheets) {
-      for (const [addr, raw] of Object.entries(cells)) {
-        if (typeof raw === 'string' && raw[0] === '=') cells[addr] = renameInFormula(raw, sheet, name);
-      }
-    }
-  }
-
-  #need(sheet) {
-    if (!this.sheetCells(sheet)) throw new BookError('NO_SHEET', `нет листа ${sheet}`);
+  redo() {
+    const entry = this.#undone.pop();
+    if (!entry) throw new BookError('NOTHING_TO_REDO', 'нечего повторять');
+    this.#replay(entry.p);
+    this.#done.push(entry);
+    this.#commit(entry.g);
+    return { rev: this.#rev };
   }
 
   save(file) {
-    writeFile(file, this.data);
+    writeFile(file, this.#model);
   }
 }
 
-export function createBook() {
-  return new Book();
+export function createBook({ onEvaluate } = {}) {
+  const model = new Model(onEvaluate);
+  model.sheets.push(new Sheet('Sheet1'));
+  return new Book(model);
 }
 
-export function openBook(file) {
-  const book = new Book();
-  book.data = readFile(file);
-  return book;
+export function openBook(file, { onEvaluate } = {}) {
+  const model = new Model(onEvaluate);
+  readFile(file, model);
+  return new Book(model);
 }

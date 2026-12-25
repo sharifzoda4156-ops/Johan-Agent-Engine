@@ -1,100 +1,119 @@
-import { expandRange } from './address.js';
+// Вычисление одной формулы. Значения ячеек, на которые она ссылается, уже посчитаны,
+// поэтому рекурсии по ячейкам нет: глубина ограничена вложенностью самой формулы.
+import { div, mul } from './decimal.js';
 import { FUNCTIONS, LAZY } from './functions.js';
-import { parse } from './parser.js';
-import { CellError, Fail, isError, toNumber, toText } from './values.js';
+import { cellKey } from './coords.js';
+import { CellError, DIV0, NAME, REF, VALUE, compare, isError, number, toNumber, toText } from './values.js';
 
-/** Считает значения ячеек по требованию и помнит их до следующей правки. */
+/** Ссылка как аргумент: прямоугольник на листе; `single` — одна ячейка без двоеточия. */
+export class Area {
+  constructor(sheet, a, b) {
+    this.sheet = sheet;
+    this.single = b === null;
+    this.r1 = a.r;
+    this.c1 = a.c;
+    this.r2 = (b ?? a).r;
+    this.c2 = (b ?? a).c;
+  }
+
+  get rows() {
+    return this.r2 - this.r1 + 1;
+  }
+
+  get cols() {
+    return this.c2 - this.c1 + 1;
+  }
+
+  value(row, col) {
+    return this.sheet.cells.get(cellKey(row, col))?.value ?? null;
+  }
+
+  /** Заполненные ячейки построчно: [ключ, значение]. */
+  *filled() {
+    for (const key of this.sheet.rect(this.r1, this.c1, this.r2, this.c2)) yield [key, this.sheet.cells.get(key).value];
+  }
+
+  /** Значение там, где ждут одно значение. */
+  scalar() {
+    return this.single ? this.value(this.r1, this.c1) : VALUE;
+  }
+}
+
 export class Evaluator {
-  constructor(book) {
-    this.book = book;
-    this.cache = new Map();
-    this.active = new Set();
+  /** `context`: sheet(имя) -> лист или undefined, names: Map имя -> ссылка или null. */
+  constructor(context, host) {
+    this.context = context;
+    this.host = host;
   }
 
-  value(sheet, addr) {
-    const cells = this.book.sheetCells(sheet);
-    if (!cells) return new CellError('#REF!');
-    const raw = cells[addr];
-    if (raw === undefined) return null;
-    if (typeof raw !== 'string' || raw[0] !== '=') return raw;
-
-    const id = `${sheet}!${addr}`;
-    if (this.cache.has(id)) return this.cache.get(id);
-    if (this.active.has(id)) return new CellError('#CYCLE!');
-    this.active.add(id);
-    let value;
-    try {
-      value = this.evaluate(parse(raw), sheet);
-      if (value === null) value = 0;
-      if (Array.isArray(value)) value = new CellError('#VALUE!');
-    } catch (e) {
-      if (!(e instanceof Fail)) throw e;
-      value = new CellError(e.code);
-    }
-    this.active.delete(id);
-    this.cache.set(id, value);
-    return value;
-  }
-
-  evaluate(node, sheet) {
-    switch (node.type) {
-      case 'literal':
-        return node.value;
-      case 'error':
-        throw new Fail(node.code);
-      case 'ref':
-        return this.value(node.sheet ?? sheet, node.addr);
-      case 'range':
-        return expandRange(node.from, node.to).map((addr) => this.value(node.sheet ?? sheet, addr));
+  /** Значение или Area. */
+  operand(node) {
+    switch (node.t) {
+      case 'ref': return this.area(node.sheet ?? this.host, node);
       case 'name': {
-        const ref = this.book.nameRef(node.name);
-        if (!ref) throw new Fail('#NAME?');
-        return this.evaluate(parse(`=${ref}`), sheet);
+        if (!this.context.names.has(node.name)) return NAME;
+        const ref = this.context.names.get(node.name);
+        return ref ? this.area(ref.sheet, ref) : REF;
       }
-      case 'unary': {
-        const v = toNumber(this.scalar(node.arg, sheet));
-        return node.op === '-' ? -v : v;
+      case 'paren': return this.operand(node.x);
+      case 'num':
+      case 'str':
+      case 'bool': return node.v;
+      case 'err': return REF;
+      case 'un': {
+        const v = toNumber(this.scalar(node.x));
+        return isError(v) || node.op === '+' ? v : -v;
       }
-      case 'binary':
-        return this.binary(node.op, this.scalar(node.left, sheet), this.scalar(node.right, sheet));
-      case 'call':
-        return this.call(node, sheet);
-      default:
-        throw new Error(`неизвестный узел ${node.type}`);
+      case 'bin': {
+        let value = this.scalar(node.first);
+        for (const [op, x] of node.rest) value = binary(op, value, this.scalar(x));
+        return value;
+      }
+      default: return this.call(node);
     }
   }
 
-  scalar(node, sheet) {
-    const v = this.evaluate(node, sheet);
-    if (Array.isArray(v)) throw new Fail('#VALUE!');
-    if (isError(v)) throw new Fail(v.code);
-    return v;
+  area(name, { a, b }) {
+    const sheet = this.context.sheet(name);
+    return sheet ? new Area(sheet, a, b) : REF;
   }
 
-  call({ name, args }, sheet) {
-    if (LAZY[name]) return LAZY[name]((arg) => this.evaluate(arg, sheet), ...args);
-    const fn = FUNCTIONS[name];
-    if (!fn) throw new Fail('#NAME?');
-    return fn(...args.map((arg) => this.evaluate(arg, sheet)));
+  scalar(node) {
+    const v = this.operand(node);
+    return v instanceof Area ? v.scalar() : v;
   }
 
-  binary(op, a, b) {
-    switch (op) {
-      case '+': return toNumber(a) + toNumber(b);
-      case '-': return toNumber(a) - toNumber(b);
-      case '*': return toNumber(a) * toNumber(b);
-      case '/': {
-        const d = toNumber(b);
-        if (d === 0) throw new Fail('#DIV/0!');
-        return toNumber(a) / d;
-      }
-      case '&': return toText(a) + toText(b);
-      case '=': return a === b;
-      case '<>': return a !== b;
-      case '<': return a < b;
-      case '<=': return a <= b;
-      case '>': return a > b;
-      default: return a >= b;
-    }
+  call({ name, args }) {
+    if (Object.hasOwn(LAZY, name)) return LAZY[name]((arg) => this.scalar(arg), ...args);
+    if (!Object.hasOwn(FUNCTIONS, name)) return NAME;
+    return FUNCTIONS[name](...args.map((arg) => this.operand(arg)));
   }
+
+  /** Значение формулы: пустой результат это 0. */
+  run(tree) {
+    return this.scalar(tree) ?? 0n;
+  }
+}
+
+function binary(op, a, b) {
+  if (isError(a)) return a;
+  if (isError(b)) return b;
+  switch (op) {
+    case '&': return toText(a) + toText(b);
+    case '=': return compare(a, b) === 0;
+    case '<>': return compare(a, b) !== 0;
+    case '<': return compare(a, b) < 0;
+    case '<=': return compare(a, b) <= 0;
+    case '>': return compare(a, b) > 0;
+    case '>=': return compare(a, b) >= 0;
+    default:
+  }
+  const x = toNumber(a);
+  if (x instanceof CellError) return x;
+  const y = toNumber(b);
+  if (y instanceof CellError) return y;
+  if (op === '+') return number(x + y);
+  if (op === '-') return number(x - y);
+  if (op === '*') return number(mul(x, y));
+  return y === 0n ? DIV0 : number(div(x, y));
 }

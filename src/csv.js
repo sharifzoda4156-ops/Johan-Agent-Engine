@@ -1,24 +1,26 @@
 /** Лист в CSV: значения так, как их видит человек, от A1 до последней заполненной строки и столбца. */
-import { cellName, parseCell } from './address.js';
+import { colNumber } from './coords.js';
+
+const quote = (text) => (/[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
 
 export function toCsv(book, sheet) {
-  const texts = new Map();
-  let rows = 0;
-  let cols = 0;
+  const rows = new Map(); // строка -> столбец -> текст
+  let height = 0;
+  let width = 0;
   for (const { at, text } of book.cells(sheet)) {
-    const { row, col } = parseCell(at);
-    texts.set(at, text);
-    rows = Math.max(rows, row);
-    cols = Math.max(cols, col);
+    const [, column, number] = /^([A-Z]+)([0-9]+)$/.exec(at);
+    const row = Number(number);
+    const col = colNumber(column);
+    if (!rows.has(row)) rows.set(row, new Map());
+    rows.get(row).set(col, quote(text));
+    height = Math.max(height, row);
+    width = Math.max(width, col);
   }
-  let out = '';
-  for (let row = 1; row <= rows; row++) {
-    const line = [];
-    for (let col = 1; col <= cols; col++) {
-      const text = texts.get(cellName({ row, col })) ?? '';
-      line.push(text.includes(',') ? `"${text}"` : text);
-    }
-    out += `${line.join(',')}\n`;
+  const empty = ','.repeat(Math.max(width - 1, 0));
+  const lines = [];
+  for (let row = 1; row <= height; row++) {
+    const cells = rows.get(row);
+    lines.push(cells ? Array.from({ length: width }, (_, i) => cells.get(i + 1) ?? '').join(',') : empty);
   }
-  return out;
+  return lines.map((line) => `${line}\n`).join('');
 }
