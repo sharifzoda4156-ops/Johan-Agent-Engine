@@ -13,7 +13,7 @@ import {
   transformColRef, transformColsAst, transformRemoveSheetAst, transformRenameAst,
   transformRowRange, transformRowRef, transformRowsAst,
 } from './shift.js';
-import { readV1, writeV1 } from './storage.js';
+import { readBook, writeV2 } from './storage.js';
 import {
   CellError, ERRORS, Fail, compareStrings, isError, parseInput, serializeValue, toText, typeOf, valueEquals,
 } from './values.js';
@@ -74,6 +74,7 @@ export class Book {
     this.revisions = [{ ops: [] }];
     this.nextSheetId = 2;
     this.cycleCells = new Set();
+    this.cycleDirty = false;
     this.tx = null;
     this.onEvaluate = typeof onEvaluate === 'function' ? onEvaluate : null;
   }
@@ -176,6 +177,17 @@ export class Book {
   // ---- транзакции и пересчёт
 
   beginTx() {
+    if (this.cycleDirty) {
+      const { descriptors, cycleKeys } = this.buildGraphAndCycles();
+      const cells = new Set();
+      for (const key of cycleKeys) {
+        const desc = descriptors.get(key);
+        const cell = desc.sheet.cells.get(desc.addr) ?? desc.cell;
+        cells.add(cell);
+      }
+      this.cycleCells = cells;
+      this.cycleDirty = false;
+    }
     const tx = {
       patch: {
         cellChanges: new Map(),
@@ -1497,7 +1509,7 @@ export class Book {
   }
 
   save(file) {
-    writeV1(file, this);
+    writeV2(file, this);
   }
 }
 
@@ -1507,7 +1519,7 @@ export function createBook(options) {
 
 export function openBook(file, options = {}) {
   const book = new Book(options);
-  readV1(file, book);
-  book.evaluateAll();
+  const version = readBook(file, book);
+  if (version === 1) book.evaluateAll();
   return book;
 }
