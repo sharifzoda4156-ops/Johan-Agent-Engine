@@ -4,7 +4,8 @@ import { BookError } from './errors.js';
 import { compareText, plain, toText, typeOf } from './values.js';
 import { parseAddress } from './formula.js';
 import { Model, inverse, nameText } from './model.js';
-import { execute, parseOp } from './ops.js';
+import { STRUCTURAL, execute, parseOp } from './ops.js';
+import { rebase } from './rebase.js';
 import { invertChange } from './refs.js';
 import { readFile, writeFile } from './storage.js';
 import { Sheet } from './sheet.js';
@@ -14,6 +15,7 @@ export class Book {
   #rev = 0;
   #done = []; // {p: действия, g: правки адресов}
   #undone = [];
+  #log = new Map(); // ревизия -> правки адресов; только непустые
 
   constructor(model) {
     this.#model = model;
@@ -67,10 +69,25 @@ export class Book {
 
   // ---- правка
 
-  apply(ops) {
+  /** Правки адресов всех ревизий после `base` по порядку. */
+  #since(base) {
+    const out = [];
+    for (const [rev, changes] of this.#log) if (rev > base) for (const change of changes) out.push(change);
+    return out;
+  }
+
+  apply(ops, { base = this.#rev } = {}) {
     const list = Array.isArray(ops) ? ops : [ops];
     if (!list.length) throw new BookError('VALIDATION', 'пустая пачка');
-    const parsed = list.map(parseOp);
+    let parsed = list.map(parseOp);
+    if (!Number.isInteger(base) || base < 0 || base > this.#rev) throw new BookError('BAD_BASE', `нет ревизии ${base}`);
+    if (base < this.#rev) {
+      if (parsed.length > 1 && parsed.some((op) => STRUCTURAL.has(op.op))) {
+        throw new BookError('STALE_BASE', 'пачку со структурной правкой нужно составить заново');
+      }
+      const changes = this.#since(base);
+      parsed = parsed.map((op) => rebase(op, changes));
+    }
     const journal = [];
     const results = [];
     try {
@@ -89,6 +106,7 @@ export class Book {
   /** Пересчитывает и заводит новую ревизию; `changes` — как она сдвинула адреса. */
   #commit(changes) {
     this.#rev++;
+    if (changes.length) this.#log.set(this.#rev, changes);
     this.#model.recalculate();
   }
 
