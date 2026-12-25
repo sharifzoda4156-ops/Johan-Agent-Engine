@@ -186,6 +186,7 @@ export function apply(state, event) {
       allocations: data.allocations.map((a) => ({ ...a })),
       shipments: [],
       returns: [],
+      log: [], // отгрузки и возвраты по порядку: [{ type: 'shipped'|'returned', items }]
       cancelled: false,
     };
     for (const a of data.allocations) {
@@ -210,6 +211,7 @@ export function apply(state, event) {
       state.shipped += item.cost;
     }
     order.shipments.push({ items });
+    order.log.push({ type: 'shipped', items });
     break;
   }
   case 'cancelled': {
@@ -230,7 +232,10 @@ export function apply(state, event) {
       if (lot) addUnits(lot, item.qty, item.cost);
       state.shipped -= item.cost;
     }
-    if (order) order.returns.push({ items });
+    if (order) {
+      order.returns.push({ items });
+      order.log.push({ type: 'returned', items });
+    }
     break;
   }
   case 'adjusted': {

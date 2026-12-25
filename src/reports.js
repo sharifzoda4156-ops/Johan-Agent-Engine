@@ -100,21 +100,20 @@ export function auditReport(state, asOf) {
   };
 }
 
-export function eventsReport(records, { after, limit }, gone = false, base = null) {
+/** events: записи из файлов с seq > after. goneUpTo — последний seq, которого в файлах уже нет
+ *  (начало истории вывезли): если следующего за after события в файлах нет, это ошибка, а не
+ *  пустой ответ — даже когда более поздние события есть. */
+export function eventsReport(records, { after, limit }, goneUpTo = 0) {
+  if (after < goneUpTo) {
+    throw new AppError('HISTORY_GONE', 'начала истории уже нет в файлах');
+  }
   const out = [];
   for (const rec of records) {
     if (rec.seq <= after) continue;
     out.push({ seq: rec.seq, at: rec.at, type: rec.type, data: structuredClone(rec.data) });
     if (out.length >= limit) break;
   }
-  if (out.length === 0) {
-    // Следующего за after события в файлах нет. Если начало истории вывезено
-    // и after раньше конца снимка — этого события уже не вернуть.
-    if (gone && base && after < base.seq) {
-      throw new AppError('HISTORY_GONE', 'начала истории уже нет в файлах');
-    }
-    return { events: out, next: after };
-  }
+  if (out.length === 0) return { events: out, next: after };
   return { events: out, next: out[out.length - 1].seq };
 }
 

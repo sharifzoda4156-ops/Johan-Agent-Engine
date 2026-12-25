@@ -235,24 +235,58 @@ function returnPlan(state, cmd) {
     }
   }
 
-  // Начинаем с последних отгруженных единиц.
+  // Возврат идёт с последних отгруженных единиц. Журнал заказа (отгрузки и возвраты в
+  // порядке событий) даёт остаток каждой строки отгрузки: прошлый возврат списывает с конца
+  // ровно так же. Для строки отгрузки — остаток количества и стоимости; стоимость части
+  // возврата round(остаток_стоимости · take / остаток_кол-ва), последняя забирает остаток.
+  const used = []; // строки отгрузок с учётом возвратов: { sku, warehouse, lot, qty, cost, back, backCost }
+  for (const e of order.log ?? []) {
+    if (e.type === 'shipped') {
+      for (const i of e.items) {
+        used.push({ sku: i.sku, warehouse: i.warehouse, lot: i.lot, qty: i.qty, cost: i.cost, back: 0, backCost: 0 });
+      }
+      continue;
+    }
+    // Прошлый возврат: его строки идут с конца списка строк отгрузок, как их тогда и брали.
+    let li = used.length - 1;
+    for (let bi = e.items.length - 1; bi >= 0; bi -= 1) {
+      const b = e.items[bi];
+      let need = b.qty;
+      let costLeft = b.cost;
+      while (need > 0 && li >= 0) {
+        const t = used[li];
+        const restQty = t.qty - t.back;
+        const same = t.sku === b.sku && t.warehouse === b.warehouse && t.lot === b.lot;
+        if (restQty <= 0 || !same) { li -= 1; continue; }
+        const n = Math.min(need, restQty);
+        const restCost = t.cost - t.backCost;
+        const c = n === restQty ? restCost : Math.min(costLeft, costShare(restCost, n, restQty));
+        t.back += n;
+        t.backCost += c;
+        need -= n;
+        costLeft -= c;
+        if (n === restQty) li -= 1;
+      }
+    }
+  }
+
+  // Сколько каждой строки отгрузки ещё не возвращено.
+  const rest = used.map((t) => ({ ...t, qty: t.qty - t.back, cost: t.cost - t.backCost }));
   const want = new Map(cmd.lines.map((l) => [l.sku, l.qty]));
   const items = [];
-  for (let si = order.shipments.length - 1; si >= 0; si -= 1) {
-    const s = order.shipments[si];
-    for (let ii = s.items.length - 1; ii >= 0; ii -= 1) {
-      const item = s.items[ii];
-      const need = want.get(item.sku) ?? 0;
-      if (need <= 0) continue;
-      const key = lotKey(item.warehouse, item.sku, item.lot);
-      const take = Math.min(need, left.get(key) ?? 0, item.qty);
-      if (take <= 0) continue;
-      // Стоимость части возврата — от той отгрузки по правилу стоимости.
-      const cost = take === item.qty ? item.cost : costShare(item.cost, take, item.qty);
-      items.push({ sku: item.sku, warehouse: item.warehouse, lot: item.lot, qty: take, cost });
-      left.set(key, (left.get(key) ?? 0) - take);
-      want.set(item.sku, need - take);
-    }
+  for (let li = rest.length - 1; li >= 0; li -= 1) {
+    const t = rest[li];
+    const need = want.get(t.sku) ?? 0;
+    if (need <= 0 || t.qty <= 0) continue;
+    const key = lotKey(t.warehouse, t.sku, t.lot);
+    const take = Math.min(need, left.get(key) ?? 0, t.qty);
+    if (take <= 0) continue;
+    const cost = take === t.qty ? t.cost : costShare(t.cost, take, t.qty);
+    items.push({ sku: t.sku, warehouse: t.warehouse, lot: t.lot, qty: take, cost });
+    left.set(key, (left.get(key) ?? 0) - take);
+    want.set(t.sku, need - take);
+    t.qty -= take;
+    t.cost -= cost;
   }
   return { orderId: cmd.orderId, items };
 }
