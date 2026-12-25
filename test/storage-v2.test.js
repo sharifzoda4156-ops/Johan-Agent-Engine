@@ -140,7 +140,7 @@ test('v1: перенос в версию 2, значения, формулы и 
   const old = {
     version: 1,
     sheets: [
-      { name: 'Sheet1', cells: { A1: 5, B1: '5', C1: 0.30000000000000004, D1: '=1+', E1: '=A1*2', F1: true, G1: '=A1/0' } },
+      { name: 'Sheet1', cells: { A1: 5, B1: '5', C1: 0.30000000000000004, D1: '=1+', E1: '=A1*2', F1: true, G1: '=A1/0', H1: 'текст', I1: 'true', J1: '', K1: "'x" } },
       { name: 'Data', cells: { A1: 7 } },
     ],
     names: { N: 'Data!A1', BAD: 'Нет!A1', R: 'Sheet1!A1:B1' },
@@ -155,13 +155,17 @@ test('v1: перенос в версию 2, значения, формулы и 
   assert.throws(() => b.redo(), { code: 'NOTHING_TO_REDO' });
   assert.equal(fs.readFileSync(file, 'utf8'), original);
   assert.deepEqual(b.get('Sheet1!A1'), { input: '5', type: 'number', value: '5' });
-  assert.deepEqual(b.get('Sheet1!B1'), { input: '5', type: 'text', value: '5' });
+  assert.deepEqual(b.get('Sheet1!B1'), { input: "'5", type: 'text', value: '5' });
   assert.deepEqual(b.get('Sheet1!C1'), { input: '0.3', type: 'number', value: '0.3' });
   assert.deepEqual(b.get('Sheet1!D1'), { input: "'=1+", type: 'text', value: '=1+' });
   assert.equal(b.display('Sheet1!D1'), '=1+');
   assert.deepEqual(b.get('Sheet1!E1'), { input: '=A1*2', type: 'number', value: '10' });
   assert.deepEqual(b.get('Sheet1!F1'), { input: 'TRUE', type: 'bool', value: true });
   assert.deepEqual(b.get('Sheet1!G1'), { input: '=A1/0', type: 'error', value: '#DIV/0!' });
+  assert.deepEqual(b.get('Sheet1!H1'), { input: 'текст', type: 'text', value: 'текст' });
+  assert.deepEqual(b.get('Sheet1!I1'), { input: "'true", type: 'text', value: 'true' });
+  assert.deepEqual(b.get('Sheet1!J1'), { input: "'", type: 'text', value: '' });
+  assert.deepEqual(b.get('Sheet1!K1'), { input: "''x", type: 'text', value: "'x" });
   assert.deepEqual(b.names(), [
     { name: 'BAD', ref: '#REF!' },
     { name: 'N', ref: 'Data!$A$1' },
@@ -171,7 +175,7 @@ test('v1: перенос в версию 2, значения, формулы и 
   b.save(out);
   const doc = JSON.parse(fs.readFileSync(out, 'utf8'));
   assert.equal(doc.v, 2);
-  assert.deepEqual(doc.sheets[0].cells.B1, { type: 'text', value: '5', input: '5' });
+  assert.deepEqual(doc.sheets[0].cells.B1, { type: 'text', value: '5', input: "'5" });
   assert.deepEqual(doc.sheets[0].cells.D1, { input: "'=1+", type: 'text', value: '=1+' });
   // v1 -> v2 дальше открывается и сохраняется без изменений
   const out2 = path.join(dir, 'v2b.json');

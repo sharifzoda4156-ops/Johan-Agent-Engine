@@ -557,6 +557,15 @@ function loadV2(data, book) {
 
 // ---- версия 1 (docs/format.md прежней версии)
 
+const V1_SIGNED_DECIMAL = /^[+-]?[0-9]+(?:\.[0-9]+)?$/;
+
+function v1TextInput(v) {
+  if (v === '' || v[0] === "'" || v[0] === '=' || V1_SIGNED_DECIMAL.test(v) || /^(?:true|false)$/i.test(v)) {
+    return `'${v}`;
+  }
+  return v;
+}
+
 function numberFromJson(v) {
   if (typeof v !== 'number' || !Number.isFinite(v)) badFile('плохое число');
   const n = parseDecimalRaw(String(v), { exponent: true });
@@ -596,11 +605,11 @@ function loadV1(data, book) {
             const ast = parseFormula(v);
             cell = { input: formatFormula(ast), kind: 'formula', ast, value: null };
           } catch (e) {
-            if (e instanceof BookError) cell = { input: `'${v}`, kind: 'text', value: v };
+            if (e instanceof BookError) cell = { input: v1TextInput(v), kind: 'text', value: v };
             else throw e;
           }
         } else {
-          cell = { input: v, kind: 'text', value: v };
+          cell = { input: v1TextInput(v), kind: 'text', value: v };
         }
       } else {
         badFile('плохое значение ячейки');

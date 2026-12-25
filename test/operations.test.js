@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createBook } from '../src/book.js';
 
 const at = (sheet, addr) => `${/^[A-Za-z_][A-Za-z0-9_]*$/.test(sheet) && !/^[A-Za-z]{1,3}[0-9]+$/.test(sheet) ? sheet : `'${sheet.replaceAll("'", "''")}'`}!${addr}`;
@@ -442,7 +445,28 @@ test('атомарность пачки, откат и независимост�
   const cells = b.cells('Sheet1');
   cells[0].value = '999';
   assert.equal(b.cells('Sheet1')[0].value, '1');
+  const applied = b.apply({ op: 'insertRows', sheet: 'Sheet1', at: 1, count: 2 });
+  assert.deepEqual(applied.ops, [{ op: 'insertRows', sheet: 'Sheet1', at: 1, count: 2 }]);
+  applied.ops[0].at = 999;
+  applied.ops[0].sheet = 'Нет';
+  b.undo();
+  assert.equal(b.get('Sheet1!B1').value, '2');
+  b.redo();
+  assert.equal(b.get('Sheet1!B3').value, '2');
+  b.undo();
+  // Неудачная пачка с addSheet не меняет внутренний счётчик листов.
+  assert.throws(() => b.apply([
+    { op: 'addSheet', name: 'Temp' },
+    { op: 'set', at: 'Sheet1!C1', input: '=1+' },
+  ]), { code: 'BAD_FORMULA' });
+  const first = b.apply({ op: 'addSheet', name: 'New' });
+  assert.deepEqual(first.ops, [{ op: 'addSheet', name: 'New', index: 1 }]);
+  const doc = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gb-')), 'b.json');
+  b.save(doc);
+  const parsed = JSON.parse(fs.readFileSync(doc, 'utf8'));
+  assert.equal(parsed.history.nextSheetId, 3);
 
+  const revBeforeBad = b.rev;
   for (const bad of [
     { op: 'set', at: 'A1', input: '1' },
     { op: 'set', at: 'Sheet1!A1:B2', input: '1' },
@@ -465,7 +489,7 @@ test('атомарность пачки, откат и независимост�
   ]) {
     assert.throws(() => b.apply(bad), { code: 'VALIDATION' }, JSON.stringify(bad));
   }
-  assert.equal(b.rev, rev);
+  assert.equal(b.rev, revBeforeBad);
 });
 
 test('отмена и повтор операций через снимки', () => {

@@ -65,7 +65,8 @@ function rectsOverlap(a, b) {
 }
 
 export class Book {
-  constructor({ onEvaluate } = {}) {
+  constructor(options = {}) {
+    const { onEvaluate } = options || {};
     this.sheetList = [{ id: 1, name: 'Sheet1', cells: new Map() }];
     this.nameDefs = new Map();
     this.revNum = 0;
@@ -105,10 +106,6 @@ export class Book {
   }
 
   // ---- чтение API
-
-  sheets_() {
-    return this.sheetList.map((s) => s.name);
-  }
 
   sheets() {
     return this.sheetList.map((s) => s.name);
@@ -202,6 +199,7 @@ export class Book {
       oldSheetNames: new Set(this.sheetList.map((s) => s.name)),
       oldSheetNameById: new Map(this.sheetList.map((s) => [s.id, s.name])),
       oldSheetByIdName: new Map(this.sheetList.map((s) => [s.name, s])),
+      nextSheetIdBefore: this.nextSheetId,
       preAstByCell: new Map(),
       rewriteExplicit: new Set(),
       explicitChangedNames: new Set(),
@@ -1445,9 +1443,10 @@ export class Book {
       this.revNum += 1;
       this.revisions.push({ ops: effectOps.filter((o) => STRUCTURAL_OPS.has(o.op)) });
       this.tx = null;
-      return { rev: this.revNum, ops: applied };
+      return { rev: this.revNum, ops: applied.map((o) => ({ ...o })) };
     } catch (e) {
       this.restoreBefore(tx.patch);
+      this.nextSheetId = tx.nextSheetIdBefore;
       this.tx = null;
       throw e;
     }
