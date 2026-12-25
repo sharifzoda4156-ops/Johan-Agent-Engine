@@ -236,7 +236,7 @@ function rewriteFormula(input, oldCellSheet, newCellSheet, doneRule) {
   const tree = parse(input);
   const out = mapTreeWithSeed(tree, (ref) => {
     const sheet = ref.sheet === null ? oldCellSheet : ref.sheet;
-    const mapped = doneRule({ sheet, ...ref });
+    const mapped = doneRule({ ...ref, sheet });
     if (mapped === null) return null;
     // Ссылка без листа, которая осталась на листе ячейки: если лист ячейки
     // переименован, ссылка тоже сменит имя (без листа она — на своей ячейке);

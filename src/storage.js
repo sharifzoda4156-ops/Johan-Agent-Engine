@@ -241,19 +241,27 @@ function cellFromFile(c) {
   if (type === 'number') {
     if (typeof value !== 'string' || !DEC_RE.test(value)) bad('число не того вида');
     const n = toScaled(value);
+    const parsed = parseInput(input);
+    if (parsed.type !== 'number' || parsed.value !== n) bad('значение не соответствует входу');
     return { val: n };
   }
   if (type === 'text') {
     if (typeof value !== 'string') bad('текст не того вида');
+    const parsed = parseInput(input);
+    if (parsed.type !== 'text' || parsed.value !== value) bad('значение не соответствует входу');
     return { val: value };
   }
   if (type === 'bool') {
     if (typeof value !== 'boolean') bad('логическое не того вида');
+    const parsed = parseInput(input);
+    if (parsed.type !== 'bool' || parsed.value !== value) bad('значение не соответствует входу');
     return { val: value };
   }
-  if (type === 'empty') return { val: '' };
-  // тип не задан или как-то иначе — читаем по input
-  return formulaOrText(input);
+  if (type === 'empty') {
+    if (value !== null || input !== '') bad('пустое значение не того вида');
+    return { val: '' };
+  }
+  bad(`тип значения не того вида: ${String(type)}`);
 }
 
 /** Значение ячейки из файла v2 (для memo): number/text/bool/error/empty. */

@@ -87,12 +87,11 @@ class Mark {
       if (yf) {
         if (!xf || x.text !== y.text) { this.seeds.add(k); continue; }
       }
-      if (x && y && !xf && !yf && x.val !== y.val) {
-        // значение обычной ячейки изменилось: её читатели пересчитаются по beforeValues
-      }
-      if (xf && !yf) {
-        // формулу убрали — читатели пересчитаются по beforeValues (значение поменялось)
-      }
+      if (!yf && (!x || !xf) && x && y && x.val !== y.val) this.readers.add(k);
+      if (!y) this.readers.add(k); // ячейку убрали
+      if (!x && y) this.readers.add(k); // ячейка появилась
+      if (xf && !yf) this.readers.add(k); // формулу убрали
+      if (!xf && yf) this.readers.add(k); // формулу ввели
       if (xf && yf && x.text === y.text) {
         // та же формула на месте — значение то же
       }
@@ -225,7 +224,7 @@ export class Book {
     if (base < this.rev && normalized.length > 1 && hasStructural) {
       fail('STALE_BASE', 'пачка со структурной правкой и устаревшим base');
     }
-    if (base < this.rev) normalized = normalized.map((n) => normalizeOp(replayOp(this, n, base)));
+    if (base < this.rev) normalized = normalized.map((n) => replayOp(this, n, base));
     return this.#commit(normalized, null);
   }
 
@@ -459,41 +458,45 @@ export class Book {
   }
 
   #opCopy(op, mark) {
-    const target = this.#need(op.from.sheet);
-    const sheet = this.state.sheets[target];
+    const srcIdx = this.#need(op.from.sheet);
+    const dstIdx = this.#need(op.to.sheet);
     const from = op.from;
     const dr = op.to.row - from.r1;
     const dc = op.to.col - from.c1;
     if (from.r2 + dr > MAX_ROW || from.c2 + dc > MAX_COL) fail('LIMIT', 'прямоугольник copy выходит за край листа');
-    const cells = sheet.cells;
+    const srcCells = this.state.sheets[srcIdx].cells;
+    const dstCells = this.state.sheets[dstIdx].cells;
     // Источник читается целиком до записи.
     const source = [];
     for (let row = from.r1; row <= from.r2; row++) {
       for (let col = from.c1; col <= from.c2; col++) {
-        const addr = cellName({ row, col });
-        source.push({ row, col, cell: cells.get(addr) });
+        source.push({ row, col, cell: srcCells.get(cellName({ row, col })) });
       }
     }
     for (const { row, col, cell } of source) {
       const at = cellName({ row: row + dr, col: col + dc });
-      const key = cellKey(target, at);
+      const key = cellKey(dstIdx, at);
       if (cell === undefined) {
-        cells.delete(at);
-        this.engine.values.delete(key);
-        this.engine.asts.delete(key);
-        continue;
-      }
-      if (cell.ast === undefined) {
-        cells.set(at, { val: cell.val });
+        dstCells.delete(at);
         this.engine.values.delete(key);
         this.engine.asts.delete(key);
         mark.readers.add(key);
         continue;
       }
+      if (cell.ast === undefined) {
+        dstCells.set(at, { val: cell.val });
+        this.engine.values.delete(key);
+        this.engine.asts.delete(key);
+        mark.readers.add(key);
+        continue;
+      }
+      // Относительные координаты сдвигаются, $ не движется; ссылка без листа
+      // указывает на лист, куда скопировали (остаётся без листа).
       const out = shiftTree(cell.ast, dr, dc);
       const text = print(out.tree);
-      cells.set(at, { ast: out.tree, text });
+      dstCells.set(at, { ast: out.tree, text });
       this.engine.asts.delete(key);
+      this.engine.values.delete(key);
       mark.seeds.add(key);
       mark.readers.add(key);
     }

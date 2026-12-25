@@ -133,7 +133,6 @@ export function normalizeOp(op) {
       onlyFields(op, ['op', 'from', 'to']);
       const from = rectAddress(op.from, 'from');
       const toRect = rectAddress(op.to, 'to', { range: false });
-      if (from.sheet !== toRect.sheet) bad('copy/move: листы from и to должны совпадать');
       const to = { sheet: toRect.sheet, row: toRect.r1, col: toRect.c1, title: toRect.title };
       return { op: op.op, from, to };
     }
@@ -157,7 +156,7 @@ export function normalizeOp(op) {
     }
     case 'defineName': {
       onlyFields(op, ['op', 'name', 'ref']);
-      if (typeof op.name !== 'string' || !isIdent(op.name) || /^(true|false)$/i.test(op.name)) bad(`имя диапазона: ${String(op.name)}`);
+      if (typeof op.name !== 'string' || !isIdent(op.name) || /^[A-Za-z]{1,3}[0-9]+$/.test(op.name) || /^(true|false)$/i.test(op.name)) bad(`имя диапазона: ${String(op.name)}`);
       const ref = rectAddress(op.ref, 'ref');
       return { op: 'defineName', name: op.name, ref };
     }
