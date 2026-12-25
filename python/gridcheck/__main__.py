@@ -1,6 +1,5 @@
 import sys
 
-from .check import check
+from .check import main
 
-if __name__ == "__main__":
-    print(check(sys.argv[1]))
+sys.exit(main(sys.argv[1:]))
