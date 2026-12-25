@@ -17,8 +17,12 @@ export class Book {
   #undone = [];
   #log = new Map(); // ревизия -> правки адресов; только непустые
 
-  constructor(model) {
+  constructor(model, { rev = 0, done = [], undone = [], log = new Map() } = {}) {
     this.#model = model;
+    this.#rev = rev;
+    this.#done = done;
+    this.#undone = undone;
+    this.#log = log;
   }
 
   get rev() {
@@ -134,7 +138,7 @@ export class Book {
   }
 
   save(file) {
-    writeFile(file, this.#model);
+    writeFile(file, { model: this.#model, rev: this.#rev, done: this.#done, undone: this.#undone, log: this.#log });
   }
 }
 
@@ -146,6 +150,5 @@ export function createBook({ onEvaluate } = {}) {
 
 export function openBook(file, { onEvaluate } = {}) {
   const model = new Model(onEvaluate);
-  readFile(file, model);
-  return new Book(model);
+  return new Book(model, readFile(file, model));
 }
