@@ -7,7 +7,7 @@ import { formatFormula, parseFormula } from './parser.js';
 import { SCALE, inLimit } from './decimal.js';
 
 export function writeV1(file, book) {
-  const sheets = book.sheets.map((sheet) => {
+  const sheets = book.sheetList.map((sheet) => {
     const cells = {};
     for (const [addr, cell] of sheet.cells.entries()) {
       if (cell.kind === 'formula') cells[addr] = cell.input;
@@ -41,7 +41,7 @@ export function readV1(file, book) {
   }
   if (!data || data.version !== 1) throw new BookError('BAD_FILE', 'неизвестная версия файла');
   if (!Array.isArray(data.sheets)) throw new BookError('BAD_FILE', 'нет листов');
-  book.sheets = [];
+  book.sheetList = [];
   let id = 1;
   for (const rawSheet of data.sheets) {
     if (!rawSheet || typeof rawSheet.name !== 'string') throw new BookError('BAD_FILE', 'плохой лист');
@@ -64,7 +64,7 @@ export function readV1(file, book) {
       } else throw new BookError('BAD_FILE', 'плохое значение ячейки');
       sheet.cells.set(addr, cell);
     }
-    book.sheets.push(sheet);
+    book.sheetList.push(sheet);
   }
   book.nextSheetId = id;
   book.nameDefs = new Map();

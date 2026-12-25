@@ -7,7 +7,10 @@ import { formatNumber } from './decimal.js';
 import { BookError } from './errors.js';
 import { Evaluator } from './evaluator.js';
 import { formatFormula, parseFormula, walkAst } from './parser.js';
-import { astExplicitSheets, astNames, mapAst, rewriteRenameSheet, rewriteRows } from './shift.js';
+import {
+  astExplicitSheets, astNames, mapAst, rewriteCols, rewriteCopyAst, rewriteMoveAst,
+  rewriteMoveNameDef, rewriteRenameSheet, rewriteRows,
+} from './shift.js';
 import { readV1, writeV1 } from './storage.js';
 import {
   CellError, ERRORS, Fail, compareStrings, isError, parseInput, serializeValue, toText, typeOf, valueEquals,
@@ -61,7 +64,7 @@ function rectsOverlap(a, b) {
 
 export class Book {
   constructor({ onEvaluate } = {}) {
-    this.sheets = [{ id: 1, name: 'Sheet1', cells: new Map() }];
+    this.sheetList = [{ id: 1, name: 'Sheet1', cells: new Map() }];
     this.nameDefs = new Map();
     this.revNum = 0;
     this.undoStack = [];
@@ -78,7 +81,7 @@ export class Book {
   }
 
   getSheetByName(name) {
-    return this.sheets.find((s) => s.name === name) ?? null;
+    return this.sheetList.find((s) => s.name === name) ?? null;
   }
 
   putCell(sheet, addr, newCell) {
@@ -101,11 +104,11 @@ export class Book {
   // ---- чтение API
 
   sheets_() {
-    return this.sheets.map((s) => s.name);
+    return this.sheetList.map((s) => s.name);
   }
 
   sheets() {
-    return this.sheets.map((s) => s.name);
+    return this.sheetList.map((s) => s.name);
   }
 
   names() {
@@ -174,7 +177,7 @@ export class Book {
     const tx = {
       patch: {
         cellChanges: new Map(),
-        metaBefore: this.sheets.map((s) => ({ sheet: s, name: s.name })),
+        metaBefore: this.sheetList.map((s) => ({ sheet: s, name: s.name })),
         namesBefore: new Map(this.nameDefs),
         metaAfter: null,
         namesAfter: null,
@@ -182,14 +185,16 @@ export class Book {
       oldSig: new Map(),
       oldCycleCells: new Set(this.cycleCells),
       oldNames: new Map(this.nameDefs),
-      oldSheetNames: new Set(this.sheets.map((s) => s.name)),
-      oldSheetByIdName: new Map(this.sheets.map((s) => [s.name, s])),
+      oldSheetNames: new Set(this.sheetList.map((s) => s.name)),
+      oldSheetNameById: new Map(this.sheetList.map((s) => [s.id, s.name])),
+      oldSheetByIdName: new Map(this.sheetList.map((s) => [s.name, s])),
+      preAstByCell: new Map(),
       rewriteExplicit: new Set(),
       explicitChangedNames: new Set(),
       touchedRects: [],
       keepValues: null,
     };
-    const sheetByName = new Map(this.sheets.map((s) => [s.name, s]));
+    const sheetByName = new Map(this.sheetList.map((s) => [s.name, s]));
     const sortedCache = new Map();
     const sortedFor = (sheetObj) => {
       let arr = sortedCache.get(sheetObj);
@@ -204,7 +209,7 @@ export class Book {
       }
       return arr;
     };
-    for (const sheet of this.sheets) {
+    for (const sheet of this.sheetList) {
       for (const cell of sheet.cells.values()) {
         if (cell.kind !== 'formula') continue;
         const sig = this.depSignature(cell.ast, sheet, {
@@ -214,9 +219,11 @@ export class Book {
           getValue: (sh, addr) => sh.cells.get(addr)?.value ?? null,
         });
         tx.oldSig.set(cell, sig);
+        tx.preAstByCell.set(cell, cell.ast);
         let o = cell.origin;
         while (o) {
           if (!tx.oldSig.has(o)) tx.oldSig.set(o, sig);
+          if (!tx.preAstByCell.has(o)) tx.preAstByCell.set(o, cell.ast);
           o = o.origin;
         }
       }
@@ -229,13 +236,13 @@ export class Book {
     for (const e of patch.cellChanges.values()) {
       e.after = e.sheet.cells.get(e.addr) ?? null;
     }
-    patch.metaAfter = this.sheets.map((s) => ({ sheet: s, name: s.name }));
+    patch.metaAfter = this.sheetList.map((s) => ({ sheet: s, name: s.name }));
     patch.namesAfter = new Map(this.nameDefs);
     return patch;
   }
 
   restoreBefore(patch) {
-    this.sheets = patch.metaBefore.map(({ sheet, name }) => {
+    this.sheetList = patch.metaBefore.map(({ sheet, name }) => {
       sheet.name = name;
       return sheet;
     });
@@ -247,7 +254,7 @@ export class Book {
   }
 
   restoreAfter(patch) {
-    this.sheets = patch.metaAfter.map(({ sheet, name }) => {
+    this.sheetList = patch.metaAfter.map(({ sheet, name }) => {
       sheet.name = name;
       return sheet;
     });
@@ -337,9 +344,24 @@ export class Book {
     return false;
   }
 
+  preTxAst(tx, cell) {
+    let o = cell;
+    while (o) {
+      if (tx.preAstByCell.has(o)) return tx.preAstByCell.get(o);
+      o = o.origin;
+    }
+    return cell.ast;
+  }
+
   referencesAppearedSheet(tx, cell, sheetByName) {
     for (const s of astExplicitSheets(cell.ast)) {
-      if (!tx.oldSheetNames.has(s) && sheetByName.has(s)) return true;
+      if (tx.oldSheetNames.has(s)) continue;
+      const sheet = sheetByName.get(s);
+      if (!sheet) continue;
+      const oldName = tx.oldSheetNameById.get(sheet.id);
+      if (oldName === undefined) return true;
+      const oldSheets = astExplicitSheets(this.preTxAst(tx, cell));
+      if (!oldSheets.has(oldName)) return true;
     }
     return false;
   }
@@ -391,7 +413,7 @@ export class Book {
   }
 
   buildGraphAndCycles() {
-    const sheetByName = new Map(this.sheets.map((s) => [s.name, s]));
+    const sheetByName = new Map(this.sheetList.map((s) => [s.name, s]));
     const descriptors = new Map();
     const entryCache = new Map();
     const entriesOf = (sheet) => {
@@ -406,7 +428,7 @@ export class Book {
       }
       return arr;
     };
-    for (const sheet of this.sheets) {
+    for (const sheet of this.sheetList) {
       for (const [addr, cell] of sheet.cells.entries()) {
         if (cell.kind !== 'formula') continue;
         const key = `${sheet.id}|${addr}`;
@@ -658,8 +680,12 @@ export class Book {
   applyOne(op, tx) {
     if (op.op === 'set') return this.opSet(op, tx);
     if (op.op === 'insertRows' || op.op === 'deleteRows') return this.opRows(op, tx);
+    if (op.op === 'insertCols' || op.op === 'deleteCols') return this.opCols(op, tx);
+    if (op.op === 'copy') return this.opCopy(op, tx);
+    if (op.op === 'move') return this.opMove(op, tx);
     if (op.op === 'addSheet') return this.opAddSheet(op, tx);
     if (op.op === 'renameSheet') return this.opRenameSheet(op, tx);
+    if (op.op === 'removeSheet') return this.opRemoveSheet(op, tx);
     if (op.op === 'defineName') return this.opDefineName(op, tx);
     if (op.op === 'removeName') return this.opRemoveName(op, tx);
     throw new BookError('VALIDATION', `неизвестная операция ${op.op}`);
@@ -743,17 +769,250 @@ export class Book {
     return { op: op.op, sheet: sheet.name, at: op.at, count };
   }
 
+  opCols(op, tx) {
+    validateFields(op, ['sheet', 'at'], ['count']);
+    if (typeof op.sheet !== 'string' || typeof op.at !== 'string') failValidation();
+    const sheet = this.getSheetByName(op.sheet);
+    if (!sheet) throw new BookError('NO_SHEET', `нет листа ${op.sheet}`);
+    const atCol = colNumber(op.at);
+    if (atCol === null) failValidation('неверный столбец');
+    const count = op.count === undefined ? 1 : op.count;
+    if (!Number.isInteger(count) || count < 1) failValidation('неверный count');
+    const mode = op.op === 'insertCols' ? 'insert' : 'delete';
+    if (mode === 'delete' && atCol + count - 1 > MAX_COL) failValidation('удаление за краем листа');
+    const atName = colName(atCol);
+    if (mode === 'insert') {
+      for (const [addr] of sheet.cells) {
+        const { col } = parseCell(addr);
+        if (col >= atCol && col + count > MAX_COL) {
+          throw new BookError('LIMIT', 'вставка выталкивает заполненные ячейки');
+        }
+      }
+    }
+    rewriteCols(this, sheet.name, atCol, mode, count, tx);
+    const oldCells = [...sheet.cells.entries()];
+    const newCells = new Map();
+    for (const [addr, cell] of oldCells) {
+      const { row, col } = parseCell(addr);
+      let newCol = col;
+      if (mode === 'insert') {
+        if (col >= atCol) newCol = col + count;
+      } else {
+        if (col >= atCol && col < atCol + count) continue;
+        if (col >= atCol + count) newCol = col - count;
+      }
+      const newAddr = `${colName(newCol)}${row}`;
+      newCells.set(newAddr, cell);
+    }
+    for (const addr of [...sheet.cells.keys()]) {
+      if (!newCells.has(addr)) this.putCell(sheet, addr, null);
+    }
+    for (const [addr, cell] of newCells) {
+      if (sheet.cells.get(addr) !== cell) this.putCell(sheet, addr, cell);
+    }
+    return { op: op.op, sheet: sheet.name, at: atName, count };
+  }
+
+  opCopy(op, tx) {
+    validateFields(op, ['from', 'to']);
+    if (typeof op.from !== 'string' || typeof op.to !== 'string') failValidation();
+    const frm = parseOpAddress(op.from, { range: true });
+    const dst = parseOpAddress(op.to, { range: false });
+    const fromSheet = this.getSheetByName(frm.sheet);
+    if (!fromSheet) throw new BookError('NO_SHEET', `нет листа ${frm.sheet}`);
+    const toSheet = this.getSheetByName(dst.sheet);
+    if (!toSheet) throw new BookError('NO_SHEET', `нет листа ${dst.sheet}`);
+    const srcRect = {
+      r1: frm.from.row, c1: frm.from.col,
+      r2: frm.to ? frm.to.row : frm.from.row,
+      c2: frm.to ? frm.to.col : frm.from.col,
+    };
+    const rows = srcRect.r2 - srcRect.r1 + 1;
+    const cols = srcRect.c2 - srcRect.c1 + 1;
+    const destR1 = dst.from.row;
+    const destC1 = dst.from.col;
+    const destR2 = destR1 + rows - 1;
+    const destC2 = destC1 + cols - 1;
+    if (destR2 > MAX_ROW || destC2 > MAX_COL) throw new BookError('LIMIT', 'копия не помещается на лист');
+    const dRow = destR1 - srcRect.r1;
+    const dCol = destC1 - srcRect.c1;
+    const snapshot = [];
+    for (let dr = 0; dr < rows; dr++) {
+      const rowArr = [];
+      for (let dc = 0; dc < cols; dc++) {
+        const srcAddr = `${colName(srcRect.c1 + dc)}${srcRect.r1 + dr}`;
+        rowArr.push(fromSheet.cells.get(srcAddr) ?? null);
+      }
+      snapshot.push(rowArr);
+    }
+    const computed = [];
+    for (let dr = 0; dr < rows; dr++) {
+      const rowArr = [];
+      for (let dc = 0; dc < cols; dc++) {
+        const srcCell = snapshot[dr][dc];
+        if (!srcCell) { rowArr.push(null); continue; }
+        if (srcCell.kind === 'formula') {
+          const res = rewriteCopyAst(srcCell.ast, dRow, dCol);
+          const newCell = {
+            input: formatFormula(res.ast),
+            kind: 'formula',
+            ast: res.ast,
+            value: srcCell.value,
+          };
+          rowArr.push(newCell);
+        } else {
+          rowArr.push({ input: srcCell.input, kind: srcCell.kind, value: srcCell.value });
+        }
+      }
+      computed.push(rowArr);
+    }
+    for (let dr = 0; dr < rows; dr++) {
+      for (let dc = 0; dc < cols; dc++) {
+        const destAddr = `${colName(destC1 + dc)}${destR1 + dr}`;
+        const cell = computed[dr][dc];
+        if (cell) this.putCell(toSheet, destAddr, cell);
+        else if (toSheet.cells.has(destAddr)) this.putCell(toSheet, destAddr, null);
+      }
+    }
+    tx.touchedRects.push({
+      sheetId: toSheet.id, r1: destR1, r2: destR2, c1: destC1, c2: destC2,
+    });
+    return {
+      op: 'copy',
+      from: formatOpAddress(fromSheet.name, frm.from, frm.to),
+      to: formatOpAddress(toSheet.name, dst.from),
+    };
+  }
+
+  opMove(op, tx) {
+    validateFields(op, ['from', 'to']);
+    if (typeof op.from !== 'string' || typeof op.to !== 'string') failValidation();
+    const frm = parseOpAddress(op.from, { range: true });
+    const dst = parseOpAddress(op.to, { range: false });
+    const sourceSheet = this.getSheetByName(frm.sheet);
+    if (!sourceSheet) throw new BookError('NO_SHEET', `нет листа ${frm.sheet}`);
+    const toSheet = this.getSheetByName(dst.sheet);
+    if (!toSheet) throw new BookError('NO_SHEET', `нет листа ${dst.sheet}`);
+    const src = {
+      r1: frm.from.row, c1: frm.from.col,
+      r2: frm.to ? frm.to.row : frm.from.row,
+      c2: frm.to ? frm.to.col : frm.from.col,
+    };
+    const rows = src.r2 - src.r1 + 1;
+    const cols = src.c2 - src.c1 + 1;
+    const dest = {
+      r1: dst.from.row, c1: dst.from.col,
+      r2: dst.from.row + rows - 1, c2: dst.from.col + cols - 1,
+    };
+    if (dest.r2 > MAX_ROW || dest.c2 > MAX_COL) throw new BookError('LIMIT', 'перенос не помещается на лист');
+    if (sourceSheet === toSheet && src.r1 === dest.r1 && src.r2 === dest.r2
+      && src.c1 === dest.c1 && src.c2 === dest.c2) {
+      return {
+        op: 'move',
+        from: formatOpAddress(sourceSheet.name, frm.from, frm.to),
+        to: formatOpAddress(toSheet.name, dst.from),
+      };
+    }
+    const opts = {
+      sourceSheetName: sourceSheet.name,
+      toSheetName: toSheet.name,
+      src,
+      dest,
+    };
+    const snapshot = [];
+    for (let dr = 0; dr < rows; dr++) {
+      const rowArr = [];
+      for (let dc = 0; dc < cols; dc++) {
+        const srcAddr = `${colName(src.c1 + dc)}${src.r1 + dr}`;
+        rowArr.push(sourceSheet.cells.get(srcAddr) ?? null);
+      }
+      snapshot.push(rowArr);
+    }
+    const moved = [];
+    for (let dr = 0; dr < rows; dr++) {
+      const rowArr = [];
+      for (let dc = 0; dc < cols; dc++) {
+        const srcCell = snapshot[dr][dc];
+        if (!srcCell) { rowArr.push(null); continue; }
+        if (srcCell.kind === 'formula') {
+          const res = rewriteMoveAst(srcCell.ast, {
+            ...opts, ownerOldName: sourceSheet.name, ownerNewName: toSheet.name,
+          });
+          let newCell;
+          if (res.ast === srcCell.ast) newCell = srcCell;
+          else newCell = { ...srcCell, ast: res.ast, input: formatFormula(res.ast), origin: srcCell };
+          if (res.flags.explicit) tx.rewriteExplicit.add(newCell);
+          rowArr.push(newCell);
+        } else {
+          rowArr.push(srcCell);
+        }
+      }
+      moved.push(rowArr);
+    }
+    // Переписываем формулы вне источника.
+    for (const sheet of this.sheetList) {
+      const entries = [...sheet.cells.entries()];
+      for (const [addr, cell] of entries) {
+        if (cell.kind !== 'formula') continue;
+        if (sheet === sourceSheet) {
+          const { row, col } = parseCell(addr);
+          if (row >= src.r1 && row <= src.r2 && col >= src.c1 && col <= src.c2) continue;
+        }
+        const res = rewriteMoveAst(cell.ast, {
+          ...opts, ownerOldName: sheet.name, ownerNewName: sheet.name,
+        });
+        if (res.ast !== cell.ast) {
+          const newCell = { ...cell, ast: res.ast, input: formatFormula(res.ast), origin: cell };
+          this.putCell(sheet, addr, newCell);
+          if (res.flags.explicit) tx.rewriteExplicit.add(newCell);
+        }
+      }
+    }
+    // Имена
+    for (const [name, def] of [...this.nameDefs.entries()]) {
+      const nd = rewriteMoveNameDef(def, opts);
+      if (nd !== def) {
+        this.nameDefs.set(name, nd);
+        if (nd === '#REF!') tx.explicitChangedNames.add(name);
+      }
+    }
+    // Чистим источник
+    for (let dr = 0; dr < rows; dr++) {
+      for (let dc = 0; dc < cols; dc++) {
+        if (!snapshot[dr][dc]) continue;
+        const addr = `${colName(src.c1 + dc)}${src.r1 + dr}`;
+        if (sourceSheet.cells.has(addr)) this.putCell(sourceSheet, addr, null);
+      }
+    }
+    // Пишем приёмник
+    for (let dr = 0; dr < rows; dr++) {
+      for (let dc = 0; dc < cols; dc++) {
+        const destAddr = `${colName(dest.c1 + dc)}${dest.r1 + dr}`;
+        const cell = moved[dr][dc];
+        if (cell) this.putCell(toSheet, destAddr, cell);
+        else if (toSheet.cells.has(destAddr)) this.putCell(toSheet, destAddr, null);
+      }
+    }
+    tx.touchedRects.push({ sheetId: sourceSheet.id, r1: src.r1, r2: src.r2, c1: src.c1, c2: src.c2 });
+    tx.touchedRects.push({ sheetId: toSheet.id, r1: dest.r1, r2: dest.r2, c1: dest.c1, c2: dest.c2 });
+    return {
+      op: 'move',
+      from: formatOpAddress(sourceSheet.name, frm.from, frm.to),
+      to: formatOpAddress(toSheet.name, dst.from),
+    };
+  }
+
   opAddSheet(op, tx) {
     validateFields(op, ['name'], ['index']);
     if (typeof op.name !== 'string' || !isSheetName(op.name)) failValidation('неверное имя листа');
     if (this.getSheetByName(op.name)) throw new BookError('SHEET_EXISTS', `лист ${op.name} уже есть`);
-    let index = this.sheets.length;
+    let index = this.sheetList.length;
     if (op.index !== undefined) {
       if (!Number.isInteger(op.index) || op.index < 0) failValidation('неверный index');
-      if (op.index <= this.sheets.length) index = op.index;
+      if (op.index <= this.sheetList.length) index = op.index;
     }
     const sheet = { id: this.nextSheetId++, name: op.name, cells: new Map() };
-    this.sheets.splice(index, 0, sheet);
+    this.sheetList.splice(index, 0, sheet);
     return { op: 'addSheet', name: op.name, index };
   }
 
@@ -763,12 +1022,50 @@ export class Book {
     if (!isSheetName(op.name)) failValidation('неверное имя листа');
     const sheet = this.getSheetByName(op.sheet);
     if (!sheet) throw new BookError('NO_SHEET', `нет листа ${op.sheet}`);
-    if (sheet.name === op.name) failValidation('лист уже так называется');
     if (this.getSheetByName(op.name)) throw new BookError('SHEET_EXISTS', `лист ${op.name} уже есть`);
     const oldName = sheet.name;
     sheet.name = op.name;
     rewriteRenameSheet(this, oldName, op.name, tx);
     return { op: 'renameSheet', sheet: oldName, name: op.name };
+  }
+
+  opRemoveSheet(op, tx) {
+    validateFields(op, ['sheet']);
+    if (typeof op.sheet !== 'string') failValidation();
+    const sheet = this.getSheetByName(op.sheet);
+    if (!sheet) throw new BookError('NO_SHEET', `нет листа ${op.sheet}`);
+    if (this.sheetList.length === 1) throw new BookError('LAST_SHEET', 'нельзя удалить единственный лист');
+    const oldName = sheet.name;
+    for (const other of this.sheetList) {
+      if (other === sheet) continue;
+      for (const [addr, cell] of [...other.cells.entries()]) {
+        if (cell.kind !== 'formula') continue;
+        let flag = { explicit: false };
+        const newAst = mapAst(cell.ast, (node) => {
+          if (node.type !== 'ref' && node.type !== 'range') return node;
+          if (node.sheet === oldName) {
+            flag.explicit = true;
+            return { type: 'error', code: '#REF!' };
+          }
+          return node;
+        });
+        if (newAst !== cell.ast) {
+          const newCell = { ...cell, ast: newAst, input: formatFormula(newAst), origin: cell };
+          this.putCell(other, addr, newCell);
+          if (flag.explicit) tx.rewriteExplicit.add(newCell);
+        }
+      }
+    }
+    for (const [name, def] of [...this.nameDefs.entries()]) {
+      if (def === '#REF!' || !def) continue;
+      if (def.sheet === oldName) {
+        this.nameDefs.set(name, '#REF!');
+        tx.explicitChangedNames.add(name);
+      }
+    }
+    const idx = this.sheetList.indexOf(sheet);
+    this.sheetList.splice(idx, 1);
+    return { op: 'removeSheet', sheet: oldName };
   }
 
   opDefineName(op, tx) {
@@ -780,8 +1077,16 @@ export class Book {
     const { sheet: sheetName, from, to } = parseOpAddress(op.ref, { range: true });
     if (!this.getSheetByName(sheetName)) throw new BookError('NO_SHEET', `нет листа ${sheetName}`);
     const def = { sheet: sheetName, from: { row: from.row, col: from.col }, to: to ? { row: to.row, col: to.col } : null };
+    const oldDef = this.nameDefs.get(op.name);
     this.nameDefs.set(op.name, def);
-    tx.explicitChangedNames.add(op.name);
+    let same = false;
+    if (oldDef && oldDef !== '#REF!') {
+      same = oldDef.sheet === def.sheet
+        && oldDef.from.row === def.from.row && oldDef.from.col === def.from.col
+        && ((oldDef.to === null && def.to === null)
+          || (oldDef.to && def.to && oldDef.to.row === def.to.row && oldDef.to.col === def.to.col));
+    }
+    if (!same) tx.explicitChangedNames.add(op.name);
     return { op: 'defineName', name: op.name, ref: formatOpAddress(sheetName, from, to) };
   }
 

@@ -94,8 +94,45 @@ export function parseCellSpec(text) {
 }
 
 export function canonicalRange(from, to) {
-  if (from.row > to.row || (from.row === to.row && from.col > to.col)) return { from: to, to: from };
-  return { from, to };
+  // Левый верхний : правый нижний. Каждая координата сохраняет свой $.
+  const minRow = Math.min(from.row, to.row);
+  const maxRow = Math.max(from.row, to.row);
+  const minCol = Math.min(from.col, to.col);
+  const maxCol = Math.max(from.col, to.col);
+  let rowAbsMin;
+  let rowAbsMax;
+  let colAbsMin;
+  let colAbsMax;
+  if (from.row < to.row) {
+    rowAbsMin = from.rowAbs;
+    rowAbsMax = to.rowAbs;
+  } else if (to.row < from.row) {
+    rowAbsMin = to.rowAbs;
+    rowAbsMax = from.rowAbs;
+  } else if (from.col <= to.col) {
+    rowAbsMin = from.rowAbs;
+    rowAbsMax = to.rowAbs;
+  } else {
+    rowAbsMin = to.rowAbs;
+    rowAbsMax = from.rowAbs;
+  }
+  if (from.col < to.col) {
+    colAbsMin = from.colAbs;
+    colAbsMax = to.colAbs;
+  } else if (to.col < from.col) {
+    colAbsMin = to.colAbs;
+    colAbsMax = from.colAbs;
+  } else if (from.row <= to.row) {
+    colAbsMin = from.colAbs;
+    colAbsMax = to.colAbs;
+  } else {
+    colAbsMin = to.colAbs;
+    colAbsMax = from.colAbs;
+  }
+  return {
+    from: { row: minRow, col: minCol, rowAbs: !!rowAbsMin, colAbs: !!colAbsMin },
+    to: { row: maxRow, col: maxCol, rowAbs: !!rowAbsMax, colAbs: !!colAbsMax },
+  };
 }
 
 export function compareAddrObj(a, b) {
@@ -149,13 +186,17 @@ export function parseOpAddress(text, { range = true } = {}) {
   if (rest.includes('$')) throw new BookError('VALIDATION', `адрес операции без $: ${text}`);
   const parts = rest.split(':');
   if (parts.length > (range ? 2 : 1)) throw new BookError('VALIDATION', `неверный адрес: ${text}`);
-  const from = parseCell(parts[0]);
-  let to = null;
+  const fromParsed = parseCell(parts[0]);
+  let toParsed = null;
   if (parts.length === 2) {
     if (!range) throw new BookError('VALIDATION', `ожидалась ячейка: ${text}`);
-    to = parseCell(parts[1]);
+    toParsed = parseCell(parts[1]);
   }
-  return { sheet, from, to };
+  if (toParsed) {
+    const c = canonicalRange(fromParsed, toParsed);
+    return { sheet, from: c.from, to: c.to };
+  }
+  return { sheet, from: fromParsed, to: null };
 }
 
 export function formatOpAddress(sheet, from, to = null) {
