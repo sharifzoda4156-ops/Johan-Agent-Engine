@@ -954,7 +954,7 @@ export class Book {
           let newCell;
           if (res.ast === srcCell.ast) newCell = srcCell;
           else newCell = { ...srcCell, ast: res.ast, input: formatFormula(res.ast), origin: srcCell };
-          if (res.flags.explicit) tx.rewriteExplicit.add(newCell);
+          if (res.ast !== srcCell.ast || res.flags.explicit) tx.rewriteExplicit.add(newCell);
           rowArr.push(newCell);
         } else {
           rowArr.push(srcCell);
@@ -977,7 +977,7 @@ export class Book {
         if (res.ast !== cell.ast) {
           const newCell = { ...cell, ast: res.ast, input: formatFormula(res.ast), origin: cell };
           this.putCell(sheet, addr, newCell);
-          if (res.flags.explicit) tx.rewriteExplicit.add(newCell);
+          if (res.flags.explicit || res.ast !== cell.ast) tx.rewriteExplicit.add(newCell);
         }
       }
     }
@@ -1105,7 +1105,9 @@ export class Book {
 
   opRemoveName(op, tx) {
     validateFields(op, ['name']);
-    if (typeof op.name !== 'string') failValidation();
+    if (typeof op.name !== 'string' || !isIdentifier(op.name)) failValidation('неверное имя');
+    const upper = op.name.toUpperCase();
+    if (upper === 'TRUE' || upper === 'FALSE') failValidation('неверное имя');
     if (!this.nameDefs.has(op.name)) throw new BookError('NO_NAME', `нет имени ${op.name}`);
     this.nameDefs.delete(op.name);
     tx.explicitChangedNames.add(op.name);

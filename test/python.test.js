@@ -281,3 +281,31 @@ test('Python gridcheck: перенос v1 и сверка результата',
   assert.equal(out.cells, 12);
   assert.equal(out.formulas, 2);
 });
+
+test('Python gridcheck: CLI ничего не пишет на диск', () => {
+  const dir = tmpdir();
+  const pkg = path.join(dir, 'gridcheck');
+  fs.cpSync(path.join(pythonDir, 'gridcheck'), pkg, { recursive: true });
+  const missing = path.join(dir, 'missing.json');
+  const listFiles = (root) => {
+    const out = [];
+    const walk = (d) => {
+      for (const name of fs.readdirSync(d).sort()) {
+        const p = path.join(d, name);
+        if (fs.statSync(p).isDirectory()) walk(p);
+        else out.push(path.relative(root, p));
+      }
+    };
+    walk(root);
+    return out;
+  };
+  const before = listFiles(dir);
+  const env = { ...process.env };
+  delete env.PYTHONDONTWRITEBYTECODE;
+  const p = spawnSync('python3', ['-m', 'gridcheck', missing], {
+    cwd: dir, encoding: 'utf8', env,
+  });
+  assert.equal(p.status, 2);
+  assert.equal(p.stdout, '{"error":"BAD_FILE"}\n');
+  assert.deepEqual(listFiles(dir), before);
+});

@@ -102,8 +102,9 @@ export class Evaluator {
 
   requireRange(ctx, node) {
     const r = ctx.asRange(node);
-    if (!r) throw new Fail('#VALUE!');
-    return r;
+    if (r) return r;
+    ctx.scalar(node);
+    throw new Fail('#VALUE!');
   }
 
   argAsRangeOrScalar(node, ownerSheet) {
@@ -250,8 +251,9 @@ export class Evaluator {
       asRange: (arg) => this.asRange(arg, ownerSheet),
       requireRange: (arg) => {
         const r = this.asRange(arg, ownerSheet);
-        if (!r) throw new Fail('#VALUE!');
-        return r;
+        if (r) return r;
+        this.scalar(this.evalNode(arg, ownerSheet));
+        throw new Fail('#VALUE!');
       },
       scalar: (arg) => this.scalar(this.evalNode(arg, ownerSheet)),
       arg: (arg) => this.argAsRangeOrScalar(arg, ownerSheet),

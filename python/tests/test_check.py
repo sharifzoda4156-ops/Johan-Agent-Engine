@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -121,6 +122,11 @@ class CheckTest(unittest.TestCase):
             'C11': cell('=SUMIF(A1:A2,">0",B1:B3)', 'error', '#VALUE!'),
             'C12': cell('=MATCH(2,A1:B2)', 'error', '#VALUE!'),
             'C13': cell('=INDEX(A1:B2,1,3)', 'error', '#REF!'),
+            'C14': cell('=SUMIF(1/0,1)', 'error', '#DIV/0!'),
+            'C15': cell('=MATCH(1,1/0)', 'error', '#DIV/0!'),
+            'C16': cell('=INDEX(1/0,1)', 'error', '#DIV/0!'),
+            'C17': cell('=SUMIF(A1:A2,1,1/0)', 'error', '#DIV/0!'),
+            'C18': cell('=SUMIF(A1:A2,1/0,B1:B2)', 'error', '#DIV/0!'),
         }
         path = self.write(book([sheet('Sheet1', cells)]))
         result, code = check_result(path)
@@ -204,6 +210,31 @@ class CheckTest(unittest.TestCase):
             path = self.write(data)
             result, code = check_result(path)
             self.assertEqual(code, 0, (hist, result))
+
+    def test_cli_writes_nothing_to_disk(self):
+        with tempfile.TemporaryDirectory(prefix='gridcheck-nowrite-') as d:
+            shutil.copytree(
+                os.path.join(PY_DIR, 'gridcheck'), os.path.join(d, 'gridcheck'),
+                ignore=shutil.ignore_patterns('__pycache__', '*.pyc'),
+            )
+            missing = os.path.join(d, 'missing.json')
+            before = sorted(
+                os.path.relpath(os.path.join(root, name), d)
+                for root, _dirs, files in os.walk(d) for name in files
+            )
+            env = dict(os.environ)
+            env.pop('PYTHONDONTWRITEBYTECODE', None)
+            p = subprocess.run(
+                [sys.executable, '-m', 'gridcheck', missing], cwd=d, env=env,
+                capture_output=True, text=True,
+            )
+            self.assertEqual(p.returncode, 2)
+            self.assertEqual(p.stdout, '{"error":"BAD_FILE"}\n')
+            after = sorted(
+                os.path.relpath(os.path.join(root, name), d)
+                for root, _dirs, files in os.walk(d) for name in files
+            )
+            self.assertEqual(after, before)
 
     def test_bad_file(self):
         d = tempfile.mkdtemp(prefix='gridcheck-bad-')

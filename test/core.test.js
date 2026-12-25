@@ -119,6 +119,9 @@ test('SUMIF, MATCH, INDEX', () => {
     set('D4', '=MATCH(1,B1:B5)'), set('D5', '=MATCH(5,A1:B2)'), set('D6', '=MATCH(A9,A5:A5)'),
     set('E1', '=INDEX(B1:B5,2)'), set('E2', '=INDEX(A1:B5,2,2)'), set('E3', '=INDEX(B1:B5,0)'),
     set('E4', '=INDEX(B1:B5,1.5)'), set('E5', '=INDEX(B1:B5,6)'), set('E6', '=INDEX(A1:A5,1,2)'),
+    set('F1', '=SUMIF(1/0,1)'), set('F2', '=MATCH(1,1/0)'),
+    set('F3', '=INDEX(1/0,1)'), set('F4', '=SUMIF(A1:A5,1,1/0)'),
+    set('F5', '=SUMIF(A1:A5,1/0,B1:B5)'),
   ]);
   assert.equal(book.display('Sheet1!C1'), '50');
   assert.equal(book.display('Sheet1!C2'), '110');
@@ -139,6 +142,11 @@ test('SUMIF, MATCH, INDEX', () => {
   assert.equal(book.display('Sheet1!E4'), '#REF!');
   assert.equal(book.display('Sheet1!E5'), '#REF!');
   assert.equal(book.display('Sheet1!E6'), '#REF!');
+  assert.equal(book.display('Sheet1!F1'), '#DIV/0!');
+  assert.equal(book.display('Sheet1!F2'), '#DIV/0!');
+  assert.equal(book.display('Sheet1!F3'), '#DIV/0!');
+  assert.equal(book.display('Sheet1!F4'), '#DIV/0!');
+  assert.equal(book.display('Sheet1!F5'), '#DIV/0!');
 });
 
 test('циклы по всем ссылкам и выход из цикла', () => {

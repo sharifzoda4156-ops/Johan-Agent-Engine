@@ -888,9 +888,10 @@ class Engine:
 
     def require_range(self, node, owner_sheet):
         r = self.as_range(node, owner_sheet)
-        if r is None:
-            raise Fail('#VALUE!')
-        return r
+        if r is not None:
+            return r
+        self.scalar(self.eval_node(node, owner_sheet))
+        raise Fail('#VALUE!')
 
     def arg_range_or_scalar(self, node, owner_sheet):
         n = unwrap(node)

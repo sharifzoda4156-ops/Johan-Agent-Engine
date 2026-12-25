@@ -302,6 +302,18 @@ test('move: имена, пересчёт затронутых формул, ош
   assert.equal(b3.get('Sheet1!B1').input, '=E1');
   assert.equal(b3.display('Sheet1!C1'), '2');
 
+  const seenMove = [];
+  const bm = createBook({ onEvaluate: (s, a) => seenMove.push(`${s}!${a}`) });
+  bm.apply([
+    { op: 'addSheet', name: 'Sheet2' },
+    set('Sheet1', 'C1', '5'), set('Sheet1', 'A1', '=C1'),
+  ]);
+  seenMove.length = 0;
+  bm.apply({ op: 'move', from: 'Sheet1!A1', to: 'Sheet2!B1' });
+  assert.deepEqual(seenMove, ['Sheet2!B1']);
+  assert.equal(bm.get('Sheet2!B1').input, '=Sheet1!C1');
+  assert.equal(bm.display('Sheet2!B1'), '5');
+
   assert.throws(() => b3.apply({ op: 'move', from: 'Нет!A1', to: 'Sheet1!A1' }), { code: 'NO_SHEET' });
   assert.throws(() => b3.apply({ op: 'move', from: 'Sheet1!A1:A2', to: 'Sheet1!A100000' }), { code: 'LIMIT' });
   assert.throws(() => b3.apply({ op: 'move', from: 'Sheet1!A1', to: 'Sheet1!A1:B2' }), { code: 'VALIDATION' });
@@ -387,7 +399,11 @@ test('имена: порядок, переопределение, удалени
   assert.equal(b.names().some((x) => x.name === 'b'), false);
   for (const name of ['A1', 'TRUE', 'false', '1x', 'a-b', '', 'ZZ99']) {
     assert.throws(() => b.apply({ op: 'defineName', name, ref: 'Sheet1!A1' }), { code: 'VALIDATION' }, name);
+    assert.throws(() => b.apply({ op: 'removeName', name }), { code: 'VALIDATION' }, name);
   }
+  assert.throws(() => b.apply({ op: 'removeName', name: 'true' }), { code: 'VALIDATION' });
+  assert.throws(() => b.apply({ op: 'removeName', name: 5 }), { code: 'VALIDATION' });
+  assert.throws(() => b.apply({ op: 'removeName', name: 'Нет' }), { code: 'NO_NAME' });
   assert.throws(() => b.apply({ op: 'defineName', name: 'X', ref: 'Нет!A1' }), { code: 'NO_SHEET' });
   assert.throws(() => b.apply({ op: 'defineName', name: 'X', ref: 'Sheet1!A1', extra: 1 }), { code: 'VALIDATION' });
 
