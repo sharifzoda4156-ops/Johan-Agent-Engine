@@ -144,7 +144,6 @@ export function shiftTree(tree, dr, dc) {
       seed = true;
       return null;
     }
-    if (p.row === q.row && p.col === q.col) return { type: 'ref', sheet: node.sheet, a: p };
     return { type: 'range', sheet: node.sheet, a: p, b: q };
   });
   return { tree: out, seed };

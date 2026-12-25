@@ -190,8 +190,11 @@ const FN = {
   COUNT: (args) => {
     let count = 0n;
     for (const arg of args) {
-      if (isRange(arg)) for (const e of arg.filled()) if (typeof e.value === 'bigint') count += 1n;
-      else if (typeof arg === 'bigint' || typeof arg === 'boolean') count += 1n;
+      if (isRange(arg)) {
+        for (const e of arg.filled()) if (typeof e.value === 'bigint') count += 1n;
+      } else if (typeof arg === 'bigint' || typeof arg === 'boolean') {
+        count += 1n;
+      }
     }
     return count * ONE;
   },

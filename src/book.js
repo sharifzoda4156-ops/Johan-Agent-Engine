@@ -5,6 +5,7 @@ import { cellName, colName, colNumber, MAX_COL, MAX_ROW, parseAddress, parseCell
 import { BookError } from './errors.js';
 import { Engine, cellKey, sameValue } from './engine.js';
 import { parseInput, toText, valueOut, typeOf, Fail } from './values.js';
+import { DEC_RE } from './decimal.js';
 import { parse, print } from './parser.js';
 import { normalizeOp, externalOp, rectText, STRUCTURAL } from './ops.js';
 import { mapTree } from './refs.js';
@@ -39,10 +40,12 @@ const byCodePoints = (a, b) => {
   return x.length - y.length;
 };
 
-/** Ввод, который показал бы обычную ячейку обратно в input. */
+/** Ввод, который показал бы обычную ячейку обратно в input (как её ввели). */
 export function toDisplayInput(v) {
   if (typeof v === 'bigint') return valueOut(v);
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  // текст, который без апострофа прочитался бы как число, логическое или формула
+  if (v === '' || v[0] === "'" || v[0] === '=' || DEC_RE.test(v) || /^(true|false)$/i.test(v)) return `'${v}`;
   return v;
 }
 
@@ -137,6 +140,8 @@ export class Book {
           if (row < r1 || row > r2 || col < c1 || col > c2) continue;
           out.push({ addr, row, col, value: self.#cellValueRead(si, addr, cell) });
         }
+        // построчно: от этого зависит, какая ошибка в диапазоне считается первой
+        out.sort((a, b) => a.row - b.row || a.col - b.col);
         return out;
       },
     };

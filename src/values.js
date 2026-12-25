@@ -51,7 +51,7 @@ export function typeOf(v) {
 }
 
 /** type/value для get(): число — строка обычной записью, пусто — null. */
-export const valueOut = (v) => (typeof v === 'bigint' ? scaledToString(v) : v);
+export const valueOut = (v) => (typeof v === 'bigint' ? scaledToString(v) : isError(v) ? v.code : v);
 
 /** Сравнение по docs/functions.md (ошибки уже распространены). */
 export function compare(a, b) {

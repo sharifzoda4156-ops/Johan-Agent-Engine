@@ -98,7 +98,7 @@ function stateOut(s) {
     names: Object.fromEntries([...s.names].map(([k, v]) => [k, v === null ? null : { sheet: v.sheet, r1: v.r1, r2: v.r2, c1: v.c1, c2: v.c2 }])),
     sheets: s.sheets.map((sh) => ({
       name: sh.name,
-      cells: Object.fromEntries([...sh.cells].map(([addr, c]) => [addr, c.ast !== undefined ? { input: c.text } : { value: valueOut(c.val) }])),
+      cells: Object.fromEntries([...sh.cells].map(([addr, c]) => [addr, c.ast !== undefined ? { input: c.text } : { type: typeOf(c.val), value: valueOut(c.val) }])),
     })),
   };
 }
@@ -113,7 +113,7 @@ function stateIn(o) {
     const cells = new Map();
     for (const [addr, c] of Object.entries(sh.cells ?? {})) {
       if (c.input !== undefined && typeof c.input === 'string') cells.set(addr, formulaOrText(c.input));
-      else cells.set(addr, { val: valueFromOut(c.value) });
+      else cells.set(addr, { val: valueFromOut(c.value, c.type) });
     }
     return { name: sh.name, cells };
   });
@@ -131,14 +131,19 @@ function formulaOrText(input) {
   return { val: out.value };
 }
 
-function valueFromOut(v) {
-  if (typeof v === 'string') {
-    const n = toScaled(v);
-    if (n !== null) return n;
-    return v;
+function valueFromOut(v, type) {
+  if (type === 'number') {
+    const n = typeof v === 'string' ? toScaled(v) : null;
+    if (n === null) bad('число в истории не того вида');
+    return n;
   }
+  if (type === 'text') return typeof v === 'string' ? v : bad('текст в истории не того вида');
+  if (type === 'bool') return typeof v === 'boolean' ? v : bad('логическое в истории не того вида');
+  if (type === 'error') return typeof v === 'string' ? (ERR[v] ?? new E(v)) : bad('ошибка в истории не того вида');
+  if (type === 'empty') return '';
+  // без типа (старые файлы истории): строка — текст
   if (typeof v === 'boolean') return v;
-  return v === null ? '' : v;
+  return v === null ? '' : String(v);
 }
 
 const compareAddr = (a, b) => {

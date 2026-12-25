@@ -62,7 +62,7 @@ test('вставка и удаление: правила диапазонов и
   b.apply({ op: 'deleteRows', sheet: 'Sheet1', at: 1, count: 1 }); // убрали вставленную строку 1
   assert.equal(b.get('Sheet1!C1').input, '=SUM(A1:A4)');
   b.apply({ op: 'deleteRows', sheet: 'Sheet1', at: 2, count: 3 });
-  assert.equal(b.get('Sheet1!C1').input, '=SUM(A1)');
+  assert.equal(b.get('Sheet1!C1').input, '=SUM(A1:A1)');
   b.apply({ op: 'deleteRows', sheet: 'Sheet1', at: 1, count: 2 });
   assert.deepEqual(b.cells('Sheet1').map((c) => c.at), []);
   // ссылка на удалённую ячейку — #REF! в тексте формулы
@@ -385,9 +385,9 @@ test('файл версии 1: переход, типы, округление, �
   assert.equal(b.rev, 0);
   assert.equal(fs.readFileSync(file, 'utf8'), before);
   assert.deepEqual(b.get('Данные!A1'), { input: '0.1', type: 'number', value: '0.1' });
-  assert.deepEqual(b.get('Данные!A2'), { input: '5', type: 'text', value: '5' });
+  assert.deepEqual(b.get('Данные!A2'), { input: "'5", type: 'text', value: '5' });
   assert.deepEqual(b.get('Данные!A3'), { input: '=A1*3', type: 'number', value: '0.3' });
-  assert.deepEqual(b.get('Данные!A4'), { input: '=1+', type: 'text', value: '=1+' });
+  assert.deepEqual(b.get('Данные!A4'), { input: "'=1+", type: 'text', value: '=1+' });
   assert.deepEqual(b.get('Данные!A5'), { input: 'TRUE', type: 'bool', value: true });
   assert.deepEqual(b.get('Данные!A6'), { input: '2.5', type: 'number', value: '2.5' });
   assert.equal(b.get('Данные!B1').value, '1.000000000001');
@@ -398,7 +398,7 @@ test('файл версии 1: переход, типы, округление, �
   b.save(file);
   const data = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.equal(data.v, 2);
-  assert.deepEqual(data.sheets[0].cells.A4, { input: '=1+', type: 'text', value: '=1+' });
+  assert.deepEqual(data.sheets[0].cells.A4, { input: "'=1+", type: 'text', value: '=1+' });
   assert.deepEqual(data.names, { Gone: '#REF!', R: 'Данные!A3' });
   // число вне предела / значение не того вида
   const bad = (obj) => { const p = path.join(dir, 'bad.json'); fs.writeFileSync(p, JSON.stringify({ version: 1, ...obj })); return () => openBook(p); };

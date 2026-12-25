@@ -74,7 +74,12 @@ export class Engine {
 
   reset() { this.values.clear(); this.asts.clear(); this.resetGraph(); }
 
-  resetGraph() { this.depsCache.clear(); this.rdeps = null; }
+  resetGraph() {
+    // после сдвига ячеек по тому же адресу может стоять другая формула
+    this.depsCache.clear();
+    this.asts.clear();
+    this.rdeps = null;
+  }
 
   /**
    * Значение ячейки для чтения. Если формула ещё не посчитана (например, после

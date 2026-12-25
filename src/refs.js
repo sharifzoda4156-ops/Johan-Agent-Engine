@@ -14,25 +14,17 @@ export function nodeRect(n) {
 
 /** Узел по прямоугольнику: $ остаётся при координате, если она не изменилась. */
 function nodeFromRect(node, ref) {
-  const abs = (old, row, col, key, val) => {
-    if (old.absRow !== undefined && old.absRow === key) return val;
-    return val;
-  };
-  if (ref.r1 === ref.r2 && ref.c1 === ref.c2) {
-    const old = node.type === 'range' ? node.a : node.a;
+  // одиночная ссылка остаётся ссылкой, диапазон — диапазоном (даже если углы совпали)
+  if (node.type === 'ref') {
     return {
       type: 'ref',
       sheet: ref.sheet,
       a: {
         row: ref.r1, col: ref.c1,
-        // одиночная ссылка была или углом диапазона — $ по совпадению координат
-        absRow: old.row === ref.r1 ? old.absRow : (node.type === 'range' ? node.b.absRow : false),
-        absCol: old.col === ref.c1 ? old.absCol : (node.type === 'range' ? node.b.absCol : false),
+        absRow: ref.r1 === node.a.row ? node.a.absRow : false,
+        absCol: ref.c1 === node.a.col ? node.a.absCol : false,
       },
     };
-  }
-  if (node.type === 'ref') {
-    return { type: 'range', sheet: ref.sheet, a: { row: ref.r1, col: ref.c1, absRow: false, absCol: false }, b: { row: ref.r2, col: ref.c2, absRow: false, absCol: false } };
   }
   // диапазон: углы могли переставиться — $ при координате (по значению)
   const a = {

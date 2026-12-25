@@ -52,7 +52,7 @@ test('ввод: правила разбора', () => {
   assert.deepEqual(b.get('Sheet1!A3'), { input: ' 5', type: 'text', value: ' 5' });
   assert.deepEqual(b.get('Sheet1!A4'), { input: 'TRUE', type: 'bool', value: true });
   assert.deepEqual(b.get('Sheet1!A5'), { input: 'FALSE', type: 'bool', value: false });
-  assert.deepEqual(b.get('Sheet1!A6'), { input: '=1+1', type: 'text', value: '=1+1' });
+  assert.deepEqual(b.get('Sheet1!A6'), { input: "'=1+1", type: 'text', value: '=1+1' });
   assert.deepEqual(b.get('Sheet1!A7'), { input: '=1+1', type: 'number', value: '2' });
   assert.deepEqual(b.get('Sheet1!A8'), { input: '5', type: 'number', value: '5' });
   assert.deepEqual(b.get('Sheet1!A9'), { input: '5.', type: 'text', value: '5.' });
@@ -217,7 +217,7 @@ test('циклы: статические зависимости, ветки IF, 
     ['C1', '=IFERROR(A1, 5)'], ['D1', '=C1*2'],
     ['E1', '=IF(TRUE, 1, E1)'],
   ]);
-  for (const a of ['A1', 'B1', 'E1']) assert.equal(b.get(`Sheet1!${a}`).value.code, '#CYCLE!', a);
+  for (const a of ['A1', 'B1', 'E1']) assert.equal(b.get(`Sheet1!${a}`).value, '#CYCLE!', a);
   // клетка вне цикла, ссылающаяся на участника, вычисляется обычным образом
   assert.equal(b.display('Sheet1!C1'), '5');
   assert.equal(b.display('Sheet1!D1'), '10');
