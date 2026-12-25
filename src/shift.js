@@ -56,7 +56,7 @@ export function astExplicitSheets(ast) {
   return out;
 }
 
-function errorNode() {
+export function errorNode() {
   return { type: 'error', code: '#REF!' };
 }
 
@@ -64,7 +64,7 @@ function sameAddr(a, b) {
   return a.row === b.row && a.col === b.col && !!a.rowAbs === !!b.rowAbs && !!a.colAbs === !!b.colAbs;
 }
 
-function transformRowRef(addr, at, mode, count) {
+export function transformRowRef(addr, at, mode, count) {
   let row = addr.row;
   if (mode === 'insert') {
     if (row >= at) row += count;
@@ -77,7 +77,7 @@ function transformRowRef(addr, at, mode, count) {
   return { ...addr, row };
 }
 
-function transformRowRange(from, to, at, mode, count) {
+export function transformRowRange(from, to, at, mode, count) {
   let lo = from.row;
   let hi = to.row;
   const oldSize = hi - lo;
@@ -113,7 +113,7 @@ function transformRowRange(from, to, at, mode, count) {
   };
 }
 
-function transformColRef(addr, at, mode, count) {
+export function transformColRef(addr, at, mode, count) {
   let col = addr.col;
   if (mode === 'insert') {
     if (col >= at) col += count;
@@ -126,7 +126,7 @@ function transformColRef(addr, at, mode, count) {
   return { ...addr, col };
 }
 
-function transformColRange(from, to, at, mode, count) {
+export function transformColRange(from, to, at, mode, count) {
   let lo = from.col;
   let hi = to.col;
   const oldSize = hi - lo;
@@ -290,11 +290,11 @@ export function rewriteCopyAst(ast, dRow, dCol) {
   return { ast: newAst, flags };
 }
 
-function insideRect(addr, r) {
+export function insideRect(addr, r) {
   return addr.row >= r.r1 && addr.row <= r.r2 && addr.col >= r.c1 && addr.col <= r.c2;
 }
 
-function rangeInsideRect(from, to, r) {
+export function rangeInsideRect(from, to, r) {
   return from.row >= r.r1 && to.row <= r.r2 && from.col >= r.c1 && to.col <= r.c2;
 }
 
@@ -379,4 +379,57 @@ export function rewriteMoveNameDef(def, opts) {
     }
   }
   return def;
+}
+
+
+export function transformRowsAst(ast, ownerSheetName, targetName, at, mode, count) {
+  return mapAst(ast, (node) => {
+    const nodeSheet = node.sheet === null ? ownerSheetName : node.sheet;
+    if (nodeSheet !== targetName) return node;
+    if (node.type === 'ref') {
+      const a = transformRowRef(node.addr, at, mode, count);
+      if (!a) return errorNode();
+      if (sameAddr(a, node.addr)) return node;
+      return { ...node, addr: a };
+    }
+    const r = transformRowRange(node.from, node.to, at, mode, count);
+    if (!r) return errorNode();
+    if (sameAddr(r.from, node.from) && sameAddr(r.to, node.to)) return node;
+    return { ...node, from: r.from, to: r.to };
+  });
+}
+
+export function transformColsAst(ast, ownerSheetName, targetName, at, mode, count) {
+  return mapAst(ast, (node) => {
+    const nodeSheet = node.sheet === null ? ownerSheetName : node.sheet;
+    if (nodeSheet !== targetName) return node;
+    if (node.type === 'ref') {
+      const a = transformColRef(node.addr, at, mode, count);
+      if (!a) return errorNode();
+      if (sameAddr(a, node.addr)) return node;
+      return { ...node, addr: a };
+    }
+    const r = transformColRange(node.from, node.to, at, mode, count);
+    if (!r) return errorNode();
+    if (sameAddr(r.from, node.from) && sameAddr(r.to, node.to)) return node;
+    return { ...node, from: r.from, to: r.to };
+  });
+}
+
+export function transformRenameAst(ast, fromName, toName) {
+  return mapAst(ast, (node) => {
+    if ((node.type === 'ref' || node.type === 'range') && node.sheet === fromName) {
+      return { ...node, sheet: toName };
+    }
+    return node;
+  });
+}
+
+export function transformRemoveSheetAst(ast, sheetName) {
+  return mapAst(ast, (node) => {
+    if ((node.type === 'ref' || node.type === 'range') && node.sheet === sheetName) {
+      return errorNode();
+    }
+    return node;
+  });
 }

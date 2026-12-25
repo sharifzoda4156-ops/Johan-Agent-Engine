@@ -8,8 +8,10 @@ import { BookError } from './errors.js';
 import { Evaluator } from './evaluator.js';
 import { formatFormula, parseFormula, walkAst } from './parser.js';
 import {
-  astExplicitSheets, astNames, mapAst, rewriteCols, rewriteCopyAst, rewriteMoveAst,
-  rewriteMoveNameDef, rewriteRenameSheet, rewriteRows,
+  astExplicitSheets, astNames, insideRect, mapAst, rangeInsideRect, rewriteCols, rewriteCopyAst,
+  rewriteMoveAst, rewriteMoveNameDef, rewriteRenameSheet, rewriteRows, transformColRange,
+  transformColRef, transformColsAst, transformRemoveSheetAst, transformRenameAst,
+  transformRowRange, transformRowRef, transformRowsAst,
 } from './shift.js';
 import { readV1, writeV1 } from './storage.js';
 import {
@@ -636,6 +638,7 @@ export class Book {
         if (this.usesChangedName(tx, cell)) shouldEval = true;
         else if (this.referencesAppearedSheet(tx, cell, sheetByName)) shouldEval = true;
         else if (this.wasInOldCycle(tx, cell) && !cycleKeys.has(key)) shouldEval = true;
+        else if (!cycleKeys.has(key) && isError(cell.value) && cell.value.code === '#CYCLE!') shouldEval = true;
         else if (this.touchesRects(tx, cell, desc.sheet, state)) shouldEval = true;
         else {
           const curSig = this.depSignature(cell.ast, desc.sheet, state);
@@ -1099,6 +1102,303 @@ export class Book {
     return { op: 'removeName', name: op.name };
   }
 
+  // ---- трансформация устаревших операций
+
+  expandedHistory(base) {
+    const history = [];
+    for (let r = base + 1; r <= this.revNum; r++) {
+      const rev = this.revisions[r];
+      if (!rev) continue;
+      for (const op of rev.ops) {
+        if (op.op === 'move') {
+          const f = parseOpAddress(op.from, { range: true });
+          const t = parseOpAddress(op.to, { range: false });
+          const rows = f.to ? f.to.row - f.from.row + 1 : 1;
+          const cols = f.to ? f.to.col - f.from.col + 1 : 1;
+          const src = { r1: f.from.row, r2: f.from.row + rows - 1, c1: f.from.col, c2: f.from.col + cols - 1 };
+          const dest = { r1: t.from.row, r2: t.from.row + rows - 1, c1: t.from.col, c2: t.from.col + cols - 1 };
+          history.push({ ...op, sourceSheetName: f.sheet, toSheetName: t.sheet, src, dest });
+        } else {
+          history.push(op);
+        }
+      }
+    }
+    return history;
+  }
+
+  transformAddrState(state, history) {
+    let { sheet, from, to } = state;
+    for (const hop of history) {
+      if (hop.op === 'insertRows' || hop.op === 'deleteRows') {
+        if (sheet !== hop.sheet) continue;
+        const mode = hop.op === 'insertRows' ? 'insert' : 'delete';
+        const count = hop.count ?? 1;
+        if (to === null) {
+          const r = transformRowRef({ row: from.row, col: from.col, rowAbs: false, colAbs: false }, hop.at, mode, count);
+          if (!r) return null;
+          from = { row: r.row, col: from.col };
+        } else {
+          const r = transformRowRange(from, to, hop.at, mode, count);
+          if (!r) return null;
+          from = { row: r.from.row, col: from.col };
+          to = { row: r.to.row, col: to.col };
+        }
+      } else if (hop.op === 'insertCols' || hop.op === 'deleteCols') {
+        if (sheet !== hop.sheet) continue;
+        const mode = hop.op === 'insertCols' ? 'insert' : 'delete';
+        const atCol = colNumber(hop.at);
+        const count = hop.count ?? 1;
+        if (to === null) {
+          const r = transformColRef({ row: from.row, col: from.col, rowAbs: false, colAbs: false }, atCol, mode, count);
+          if (!r) return null;
+          from = { row: from.row, col: r.col };
+        } else {
+          const r = transformColRange(from, to, atCol, mode, count);
+          if (!r) return null;
+          from = { row: from.row, col: r.from.col };
+          to = { row: to.row, col: r.to.col };
+        }
+      } else if (hop.op === 'renameSheet') {
+        if (sheet === hop.sheet) sheet = hop.name;
+      } else if (hop.op === 'removeSheet') {
+        if (sheet === hop.sheet) return null;
+      } else if (hop.op === 'move') {
+        if (to === null) {
+          if (sheet === hop.sourceSheetName && insideRect(from, hop.src)) {
+            from = {
+              row: hop.dest.r1 + (from.row - hop.src.r1),
+              col: hop.dest.c1 + (from.col - hop.src.c1),
+            };
+            sheet = hop.toSheetName;
+          } else if (sheet === hop.toSheetName && insideRect(from, hop.dest)) {
+            return null;
+          }
+        } else {
+          if (sheet === hop.sourceSheetName && rangeInsideRect(from, to, hop.src)) {
+            const dRow = hop.dest.r1 - hop.src.r1;
+            const dCol = hop.dest.c1 - hop.src.c1;
+            from = { row: from.row + dRow, col: from.col + dCol };
+            to = { row: to.row + dRow, col: to.col + dCol };
+            sheet = hop.toSheetName;
+          } else if (sheet === hop.toSheetName && rangeInsideRect(from, to, hop.dest)) {
+            return null;
+          }
+        }
+      }
+    }
+    return { sheet, from, to };
+  }
+
+  transformSheetField(sheet, history) {
+    let current = sheet;
+    for (const hop of history) {
+      if (hop.op === 'renameSheet') {
+        if (current === hop.sheet) current = hop.name;
+      } else if (hop.op === 'removeSheet') {
+        if (current === hop.sheet) return null;
+      }
+    }
+    return current;
+  }
+
+  transformSetOp(raw, history) {
+    if (typeof raw.at !== 'string' || typeof raw.input !== 'string') return { ...raw };
+    const at = parseOpAddress(raw.at, { range: false });
+    const owner = { sheet: at.sheet, row: at.from.row, col: at.from.col };
+    let ast = raw.input[0] === '=' ? parseFormula(raw.input) : null;
+    let conflict = false;
+    for (const hop of history) {
+      if (hop.op === 'insertRows' || hop.op === 'deleteRows') {
+        const mode = hop.op === 'insertRows' ? 'insert' : 'delete';
+        const count = hop.count ?? 1;
+        if (ast) ast = transformRowsAst(ast, owner.sheet, hop.sheet, hop.at, mode, count);
+        if (owner.sheet === hop.sheet) {
+          const r = transformRowRef({ row: owner.row, col: owner.col, rowAbs: false, colAbs: false }, hop.at, mode, count);
+          if (!r) { conflict = true; break; }
+          owner.row = r.row;
+        }
+      } else if (hop.op === 'insertCols' || hop.op === 'deleteCols') {
+        const mode = hop.op === 'insertCols' ? 'insert' : 'delete';
+        const atCol = colNumber(hop.at);
+        const count = hop.count ?? 1;
+        if (ast) ast = transformColsAst(ast, owner.sheet, hop.sheet, atCol, mode, count);
+        if (owner.sheet === hop.sheet) {
+          const r = transformColRef({ row: owner.row, col: owner.col, rowAbs: false, colAbs: false }, atCol, mode, count);
+          if (!r) { conflict = true; break; }
+          owner.col = r.col;
+        }
+      } else if (hop.op === 'renameSheet') {
+        if (ast) ast = transformRenameAst(ast, hop.sheet, hop.name);
+        if (owner.sheet === hop.sheet) owner.sheet = hop.name;
+      } else if (hop.op === 'removeSheet') {
+        if (owner.sheet === hop.sheet) { conflict = true; break; }
+        if (ast) ast = transformRemoveSheetAst(ast, hop.sheet);
+      } else if (hop.op === 'move') {
+        const oldSheet = owner.sheet;
+        let newSheet = oldSheet;
+        let newRow = owner.row;
+        let newCol = owner.col;
+        if (oldSheet === hop.sourceSheetName && insideRect({ row: owner.row, col: owner.col }, hop.src)) {
+          newSheet = hop.toSheetName;
+          newRow = hop.dest.r1 + (owner.row - hop.src.r1);
+          newCol = hop.dest.c1 + (owner.col - hop.src.c1);
+        } else if (oldSheet === hop.toSheetName && insideRect({ row: owner.row, col: owner.col }, hop.dest)) {
+          conflict = true;
+          break;
+        }
+        if (ast) {
+          ast = rewriteMoveAst(ast, {
+            ownerOldName: oldSheet,
+            ownerNewName: newSheet,
+            sourceSheetName: hop.sourceSheetName,
+            toSheetName: hop.toSheetName,
+            src: hop.src,
+            dest: hop.dest,
+          }).ast;
+        }
+        owner.sheet = newSheet;
+        owner.row = newRow;
+        owner.col = newCol;
+      }
+    }
+    if (conflict) throw new BookError('CONFLICT', 'адрес операции пропал при перестройке');
+    const res = { ...raw };
+    res.at = formatOpAddress(owner.sheet, { row: owner.row, col: owner.col });
+    if (ast) res.input = formatFormula(ast);
+    return res;
+  }
+
+  transformOne(raw, history) {
+    const kind = raw.op;
+    if (kind === 'set') return this.transformSetOp(raw, history);
+    if (kind === 'defineName') {
+      if (typeof raw.ref !== 'string') return { ...raw };
+      const ref = parseOpAddress(raw.ref, { range: true });
+      const st = this.transformAddrState({
+        sheet: ref.sheet,
+        from: { row: ref.from.row, col: ref.from.col },
+        to: ref.to ? { row: ref.to.row, col: ref.to.col } : null,
+      }, history);
+      if (!st) throw new BookError('CONFLICT', 'ссылка имени пропала при перестройке');
+      const res = { ...raw };
+      res.ref = formatOpAddress(st.sheet, st.from, st.to);
+      return res;
+    }
+    if (kind === 'copy' || kind === 'move') {
+      if (typeof raw.from !== 'string' || typeof raw.to !== 'string') return { ...raw };
+      const f = parseOpAddress(raw.from, { range: true });
+      const t = parseOpAddress(raw.to, { range: false });
+      const fst = this.transformAddrState({
+        sheet: f.sheet,
+        from: { row: f.from.row, col: f.from.col },
+        to: f.to ? { row: f.to.row, col: f.to.col } : null,
+      }, history);
+      const tst = this.transformAddrState({
+        sheet: t.sheet,
+        from: { row: t.from.row, col: t.from.col },
+        to: null,
+      }, history);
+      if (!fst || !tst) throw new BookError('CONFLICT', 'адрес операции пропал при перестройке');
+      const res = { ...raw };
+      res.from = formatOpAddress(fst.sheet, fst.from, fst.to);
+      res.to = formatOpAddress(tst.sheet, tst.from);
+      return res;
+    }
+    if (kind === 'insertRows' || kind === 'deleteRows') {
+      if (typeof raw.sheet !== 'string' || !Number.isInteger(raw.at) || raw.at < 1 || raw.at > MAX_ROW) return { ...raw };
+      let count = raw.count === undefined ? 1 : raw.count;
+      if (!Number.isInteger(count) || count < 1) return { ...raw };
+      if (kind === 'deleteRows' && raw.at + count - 1 > MAX_ROW) return { ...raw };
+      let sheet = raw.sheet;
+      let at = raw.at;
+      let conflict = false;
+      for (const hop of history) {
+        if (hop.op === 'renameSheet') {
+          if (sheet === hop.sheet) sheet = hop.name;
+        } else if (hop.op === 'removeSheet') {
+          if (sheet === hop.sheet) { conflict = true; break; }
+        } else if ((hop.op === 'insertRows' || hop.op === 'deleteRows') && hop.sheet === sheet) {
+          const mode = hop.op === 'insertRows' ? 'insert' : 'delete';
+          const hCount = hop.count ?? 1;
+          if (kind === 'insertRows') {
+            const r = transformRowRef({ row: at, col: 1, rowAbs: false, colAbs: false }, hop.at, mode, hCount);
+            if (!r) { conflict = true; break; }
+            at = r.row;
+          } else {
+            const r = transformRowRange(
+              { row: at, col: 1 }, { row: at + count - 1, col: 1 }, hop.at, mode, hCount,
+            );
+            if (!r) { conflict = true; break; }
+            at = r.from.row;
+            count = r.to.row - r.from.row + 1;
+          }
+        }
+      }
+      if (conflict) throw new BookError('CONFLICT', 'строка операции пропала при перестройке');
+      const res = { ...raw };
+      res.sheet = sheet;
+      res.at = at;
+      res.count = count;
+      return res;
+    }
+    if (kind === 'insertCols' || kind === 'deleteCols') {
+      if (typeof raw.sheet !== 'string' || typeof raw.at !== 'string') return { ...raw };
+      const atCol0 = colNumber(raw.at);
+      if (atCol0 === null) return { ...raw };
+      let count = raw.count === undefined ? 1 : raw.count;
+      if (!Number.isInteger(count) || count < 1) return { ...raw };
+      if (kind === 'deleteCols' && atCol0 + count - 1 > MAX_COL) return { ...raw };
+      let sheet = raw.sheet;
+      let atCol = atCol0;
+      let conflict = false;
+      for (const hop of history) {
+        if (hop.op === 'renameSheet') {
+          if (sheet === hop.sheet) sheet = hop.name;
+        } else if (hop.op === 'removeSheet') {
+          if (sheet === hop.sheet) { conflict = true; break; }
+        } else if ((hop.op === 'insertCols' || hop.op === 'deleteCols') && hop.sheet === sheet) {
+          const mode = hop.op === 'insertCols' ? 'insert' : 'delete';
+          const atH = colNumber(hop.at);
+          const hCount = hop.count ?? 1;
+          if (kind === 'insertCols') {
+            const r = transformColRef({ row: 1, col: atCol, rowAbs: false, colAbs: false }, atH, mode, hCount);
+            if (!r) { conflict = true; break; }
+            atCol = r.col;
+          } else {
+            const r = transformColRange(
+              { row: 1, col: atCol }, { row: 1, col: atCol + count - 1 }, atH, mode, hCount,
+            );
+            if (!r) { conflict = true; break; }
+            atCol = r.from.col;
+            count = r.to.col - r.from.col + 1;
+          }
+        }
+      }
+      if (conflict || atCol < 1 || atCol > MAX_COL) {
+        throw new BookError('CONFLICT', 'столбец операции пропал при перестройке');
+      }
+      const res = { ...raw };
+      res.sheet = sheet;
+      res.at = colName(atCol);
+      res.count = count;
+      return res;
+    }
+    if (kind === 'renameSheet' || kind === 'removeSheet') {
+      if (typeof raw.sheet !== 'string') return { ...raw };
+      const sheet = this.transformSheetField(raw.sheet, history);
+      if (sheet === null) throw new BookError('CONFLICT', 'лист операции пропал при перестройке');
+      const res = { ...raw };
+      res.sheet = sheet;
+      return res;
+    }
+    return { ...raw };
+  }
+
+  transformStale(rawOps, base) {
+    const history = this.expandedHistory(base);
+    return rawOps.map((raw) => this.transformOne(raw, history));
+  }
+
   // ---- публичный apply / undo / redo
 
   apply(opOrOps, options = {}) {
@@ -1114,24 +1414,24 @@ export class Book {
     for (const op of rawOps) {
       if (!op || typeof op !== 'object' || Array.isArray(op) || typeof op.op !== 'string') failValidation();
     }
+    let opsToApply = rawOps;
     if (base < this.revNum) {
       if (rawOps.length > 1 && rawOps.some((o) => STRUCTURAL_OPS.has(o.op))) {
         throw new BookError('STALE_BASE', 'пачка с устаревшей ревизии');
       }
-      // Полная трансформация появится на этапе 4; сейчас поддерживаются только актуальные base.
-      throw new BookError('BAD_BASE', 'устаревшая ревизия пока не поддерживается');
+      opsToApply = this.transformStale(rawOps, base);
     }
     const tx = this.beginTx();
     const applied = [];
     try {
-      for (const op of rawOps) applied.push(this.applyOne(op, tx));
+      for (const op of opsToApply) applied.push(this.applyOne(op, tx));
       this.runRecalc(tx);
       const patch = this.finalizePatch(tx.patch);
-      const effectOps = applied.filter((o) => STRUCTURAL_OPS.has(o.op) || o.op === 'set' || o.op === 'defineName' || o.op === 'removeName');
-      this.undoStack.push({ patch, effectOps });
+      const effectOps = applied.slice();
+      this.undoStack.push({ patch, effectOps, touchedRects: tx.touchedRects.map((r) => ({ ...r })) });
       this.redoStack = [];
       this.revNum += 1;
-      this.revisions.push({ ops: effectOps });
+      this.revisions.push({ ops: effectOps.filter((o) => STRUCTURAL_OPS.has(o.op)) });
       this.tx = null;
       return { rev: this.revNum, ops: applied };
     } catch (e) {
@@ -1146,6 +1446,7 @@ export class Book {
     const entry = this.undoStack.pop();
     const tx = this.beginTx();
     this.restoreBefore(entry.patch);
+    if (entry.touchedRects) tx.touchedRects.push(...entry.touchedRects.map((r) => ({ ...r })));
     this.runRecalc(tx);
     this.tx = null;
     this.redoStack.push(entry);
@@ -1159,11 +1460,12 @@ export class Book {
     const entry = this.redoStack.pop();
     const tx = this.beginTx();
     this.restoreAfter(entry.patch);
+    if (entry.touchedRects) tx.touchedRects.push(...entry.touchedRects.map((r) => ({ ...r })));
     this.runRecalc(tx);
     this.tx = null;
     this.undoStack.push(entry);
     this.revNum += 1;
-    this.revisions.push({ ops: entry.effectOps });
+    this.revisions.push({ ops: entry.effectOps.filter((o) => STRUCTURAL_OPS.has(o.op)) });
     return { rev: this.revNum };
   }
 
@@ -1177,6 +1479,19 @@ export class Book {
       else if (op.op === 'deleteCols') out.push({ op: 'insertCols', sheet: op.sheet, at: op.at, count: op.count });
       else if (op.op === 'renameSheet') out.push({ op: 'renameSheet', sheet: op.name, name: op.sheet });
       else if (op.op === 'addSheet') out.push({ op: 'removeSheet', sheet: op.name });
+      else if (op.op === 'move') {
+        const f = parseOpAddress(op.from, { range: true });
+        const t = parseOpAddress(op.to, { range: false });
+        const rows = f.to ? f.to.row - f.from.row + 1 : 1;
+        const cols = f.to ? f.to.col - f.from.col + 1 : 1;
+        const destFrom = { row: t.from.row, col: t.from.col };
+        const destTo = f.to ? { row: t.from.row + rows - 1, col: t.from.col + cols - 1 } : null;
+        out.push({
+          op: 'move',
+          from: formatOpAddress(t.sheet, destFrom, destTo),
+          to: formatOpAddress(f.sheet, { row: f.from.row, col: f.from.col }),
+        });
+      }
     }
     return out;
   }
