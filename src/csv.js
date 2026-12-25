@@ -16,7 +16,7 @@ export function toCsv(book, sheet) {
     const line = [];
     for (let col = 1; col <= cols; col++) {
       const text = texts.get(cellName({ row, col })) ?? '';
-      line.push(text.includes(',') ? `"${text}"` : text);
+      line.push(/[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
     }
     out += `${line.join(',')}\n`;
   }
