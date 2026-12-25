@@ -266,6 +266,69 @@ test('return: больше отгруженного нельзя, закрыты
   assert.equal((await store.stock({})).items[0].onHand, 10);
 });
 
+test('return по частям: стоимость возврата считается от остатка отгрузки, деньги не теряются', async () => {
+  const { store } = await storeAt();
+  // 2 единицы, доставка 3 цента: стоимость партии 3, отгрузка забирает всё.
+  await store.execute('receive', recv('main', [{ sku: 'a', lot: 'L1', qty: 2, unitCost: 0 }], { freight: 3 }));
+  assert.equal((await store.stock({})).items[0].cost, 3);
+  await store.execute('reserve', { orderId: 'o1', lines: [{ sku: 'a', qty: 2 }] });
+  const ship = await store.execute('ship', { orderId: 'o1' });
+  assert.equal(ship.data.items[0].cost, 3);
+
+  // Возврат по одной: round(3·1/2) = 2 (половина вверх), последняя единица забирает остаток 1.
+  const first = await store.execute('return', { orderId: 'o1', lines: [{ sku: 'a', qty: 1 }] });
+  assert.equal(first.data.items[0].cost, 2);
+  const second = await store.execute('return', { orderId: 'o1', lines: [{ sku: 'a', qty: 1 }] });
+  assert.equal(second.data.items[0].cost, 1);
+  // Все деньги вернулись в партию: 1 + 2 = 3, shipped = 0.
+  assert.deepEqual((await store.audit({})).money, { received: 3, onHand: 3, shipped: 0, writtenOff: 0 });
+  assert.equal((await store.stock({})).items[0].cost, 3);
+
+  // 3 единицы стоимостью 1000: возврат по одной — 333, 334, 333 (последняя берёт остаток).
+  await store.execute('receive', recv('main', [{ sku: 'b', lot: 'L1', qty: 3, unitCost: 1000 }], { freight: 1000 }));
+  await store.execute('reserve', { orderId: 'o2', lines: [{ sku: 'b', qty: 3 }] });
+  await store.execute('ship', { orderId: 'o2' });
+  const costs = [];
+  for (let i = 0; i < 3; i += 1) {
+    const r = await store.execute('return', { orderId: 'o2', lines: [{ sku: 'b', qty: 1 }] });
+    costs.push(r.data.items[0].cost);
+  }
+  assert.deepEqual(costs, [1333, 1334, 1333]);
+  assert.equal(costs.reduce((a, b) => a + b, 0), 4000);
+});
+
+test('return по частям: цент возвращается в ту же часть, что и ушёл при отгрузке', async () => {
+  const { store } = await storeAt();
+  // 3 единицы стоимостью 4000: отгрузка по одной — 1333, 1334, 1333.
+  await store.execute('receive', recv('main', [{ sku: 'a', lot: 'L1', qty: 3, unitCost: 1000 }], { freight: 1000 }));
+  await store.execute('reserve', { orderId: 'o1', lines: [{ sku: 'a', qty: 3 }] });
+  const shipCosts = [];
+  for (let i = 0; i < 3; i += 1) {
+    shipCosts.push((await store.execute('ship', { orderId: 'o1', lines: [{ sku: 'a', qty: 1 }] })).data.items[0].cost);
+  }
+  assert.deepEqual(shipCosts, [1333, 1334, 1333]);
+  // Возврат с последних отгруженных единиц: 1333, затем остаток 2667 на 2 единицы — 1334, последняя 1333.
+  const backCosts = [];
+  for (let i = 0; i < 3; i += 1) {
+    backCosts.push((await store.execute('return', { orderId: 'o1', lines: [{ sku: 'a', qty: 1 }] })).data.items[0].cost);
+  }
+  assert.deepEqual(backCosts, [1333, 1334, 1333]);
+  assert.deepEqual((await store.audit({})).money, { received: 4000, onHand: 4000, shipped: 0, writtenOff: 0 });
+
+  // Несколько отгрузок одной партии: возврат гасит последнюю отгрузку целиком, потом предыдущую.
+  await store.execute('receive', recv('main', [{ sku: 'b', lot: 'L1', qty: 3, unitCost: 0 }], { freight: 10 }));
+  await store.execute('reserve', { orderId: 'o2', lines: [{ sku: 'b', qty: 3 }] });
+  const s1 = await store.execute('ship', { orderId: 'o2', lines: [{ sku: 'b', qty: 1 }] }); // round(10/3)=3
+  const s2 = await store.execute('ship', { orderId: 'o2', lines: [{ sku: 'b', qty: 1 }] }); // round(7/2)=4
+  const s3 = await store.execute('ship', { orderId: 'o2' }); // остаток 3
+  assert.deepEqual([s1, s2, s3].map((s) => s.data.items[0].cost), [3, 4, 3]);
+  const r1 = await store.execute('return', { orderId: 'o2', lines: [{ sku: 'b', qty: 1 }] });
+  const r2 = await store.execute('return', { orderId: 'o2', lines: [{ sku: 'b', qty: 1 }] });
+  const r3 = await store.execute('return', { orderId: 'o2', lines: [{ sku: 'b', qty: 1 }] });
+  assert.deepEqual([r1, r2, r3].map((r) => r.data.items[0].cost), [3, 4, 3]);
+  assert.equal((await store.stock({ warehouse: 'main', sku: 'b' })).items[0].cost, 10);
+});
+
 test('adjust: минус только свободное, плюс с нулевой стоимостью, просрочка списывается', async () => {
   const { store } = await storeAt();
   await store.execute('receive', recv('main', [{ sku: 'a', lot: 'L1', qty: 10, unitCost: 100, expires: '2020-01-01' }]));
@@ -397,4 +460,25 @@ test('валидация: лишние поля, даты, строки, гра�
   await store.execute('receive', recv('main', [{ sku: 'a', lot: 'L1', qty: 1, unitCost: 1, expires: null }], { freight: null }));
   const res = await store.execute('reserve', { orderId: 'o1', ttl: null, warehouse: null, lines: [{ sku: 'a', qty: 1 }] });
   assert.equal(res.type, 'reserved');
+});
+
+test('валидация: длина строки — в символах Unicode, а не в UTF-16 единицах', async () => {
+  const { store } = await storeAt();
+  // 64 эмодзи — это 64 символа Unicode (128 UTF-16 единиц): допустимо.
+  const emoji64 = '😀'.repeat(64);
+  const ok = await store.execute('receive', recv(emoji64, [{ sku: 'a', lot: 'L1', qty: 1, unitCost: 1 }]));
+  assert.equal(ok.type, 'received');
+  assert.equal(ok.data.warehouse, emoji64);
+  // 65 символов — уже ошибка.
+  const tooLong = await store.execute('receive', recv('😀'.repeat(65), [{ sku: 'a', lot: 'L1', qty: 1, unitCost: 1 }])).catch((e) => e);
+  assert.equal(tooLong.code, 'VALIDATION');
+  // reason и ключ идемпотентности — до 200 символов.
+  const adj = await store.execute('adjust', { warehouse: emoji64, sku: 'a', lot: 'L1', delta: 1, reason: '😀'.repeat(200) });
+  assert.equal(adj.type, 'adjusted');
+  const adjBad = await store.execute('adjust', { warehouse: emoji64, sku: 'a', lot: 'L1', delta: 1, reason: '😀'.repeat(201) }).catch((e) => e);
+  assert.equal(adjBad.code, 'VALIDATION');
+  const keyed = await store.execute('adjust', { warehouse: emoji64, sku: 'a', lot: 'L1', delta: 1, reason: 'r' }, { key: '😀'.repeat(200) });
+  assert.equal(keyed.type, 'adjusted');
+  const keyBad = await store.execute('adjust', { warehouse: emoji64, sku: 'a', lot: 'L1', delta: 1, reason: 'r' }, { key: '😀'.repeat(201) }).catch((e) => e);
+  assert.equal(keyBad.code, 'VALIDATION');
 });

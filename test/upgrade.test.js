@@ -206,6 +206,47 @@ test('v1 → v2: после переноса работают все коман�
   assert.equal(replay.seq, 3);
 });
 
+test('v1 → v2: партии старых резервов разложены по заказам как у старого сервиса', async () => {
+  // Старый сервис брал партии из lot.qty - lot.reserved в своём порядке: бессрочные первыми
+  // ('' < любая дата), при равных условиях — порядок появления.
+  const dir = await tmp();
+  await writeV1(dir, [
+    { seq: 1, at: '2026-01-05T10:00:00.000Z', type: 'receive', warehouse: 'main', lines: [
+      { sku: 'tea', lot: 'L1', qty: 5, price: 1 },
+      { sku: 'tea', lot: 'L2', qty: 5, price: 1, expires: '2027-02-01' },
+    ] },
+    { seq: 2, at: '2026-01-05T10:01:00.000Z', type: 'reserve', orderId: 'o1', ttl: 900, lines: [{ sku: 'tea', qty: 3 }] },
+    { seq: 3, at: '2026-01-05T10:02:00.000Z', type: 'reserve', orderId: 'o2', ttl: 900, lines: [{ sku: 'tea', qty: 3 }] },
+  ]);
+  await openStore(dir, { clock: CLOCK });
+  const recs = (await fs.readFile(path.join(dir, 'journal.jsonl'), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  assert.deepEqual(recs[1].data.allocations, [{ sku: 'tea', warehouse: 'main', lot: 'L1', qty: 3 }]);
+  assert.deepEqual(recs[2].data.allocations, [
+    { sku: 'tea', warehouse: 'main', lot: 'L1', qty: 2 },
+    { sku: 'tea', warehouse: 'main', lot: 'L2', qty: 1 },
+  ]);
+});
+
+test('v1 → v2: старые резервы не видят чужих резервов при подборе партий', async () => {
+  // Старый сервис проверял наличие по sum(qty - reserved), поэтому каждая строка заказа
+  // брала партии с начала порядка, а не «весь заказ с одного склада».
+  const dir = await tmp();
+  await writeV1(dir, [
+    { seq: 1, at: '2026-01-05T10:00:00.000Z', type: 'receive', warehouse: 'a', lines: [{ sku: 'y', lot: 'L1', qty: 5, price: 1 }] },
+    { seq: 2, at: '2026-01-05T10:00:30.000Z', type: 'receive', warehouse: 'b', lines: [
+      { sku: 'x', lot: 'L1', qty: 5, price: 1 },
+      { sku: 'y', lot: 'L1', qty: 5, price: 1 },
+    ] },
+    { seq: 3, at: '2026-01-05T10:01:00.000Z', type: 'reserve', orderId: 'o1', ttl: 900, lines: [{ sku: 'x', qty: 3 }, { sku: 'y', qty: 3 }] },
+  ]);
+  await openStore(dir, { clock: CLOCK });
+  const recs = (await fs.readFile(path.join(dir, 'journal.jsonl'), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  assert.deepEqual(recs[2].data.allocations, [
+    { sku: 'x', warehouse: 'b', lot: 'L1', qty: 3 },
+    { sku: 'y', warehouse: 'a', lot: 'L1', qty: 3 },
+  ]);
+});
+
 test('v1 → v2: запись с v:1 — не v1, а порча', async () => {
   const dir = await tmp();
   const rec = { v: 1, seq: 1, at: 1, type: 'receive', data: {}, key: null, fp: null, prev: ZERO_HASH, hash: 'x' };

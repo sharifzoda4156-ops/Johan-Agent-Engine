@@ -34,6 +34,7 @@ export function makeSnapshot(state) {
       allocations: order.allocations,
       shipments: order.shipments,
       returns: order.returns,
+      log: order.log ?? [],
     });
   }
   orders.sort((a, b) => compareCodePoints(a.orderId, b.orderId));
@@ -55,6 +56,15 @@ export function makeSnapshot(state) {
     keys,
     money: { received: state.received, shipped: state.shipped, writtenOff: state.writtenOff },
   };
+}
+
+/** Снимок без журнала отгрузок/возвратов (старый формат): порядок восстановить нельзя,
+ *  считаем, что сначала были все отгрузки, потом все возвраты. */
+function orderLogOf(raw) {
+  const log = [];
+  for (const s of raw.shipments ?? []) log.push({ type: 'shipped', items: (s.items ?? []).map((i) => ({ ...i })) });
+  for (const r of raw.returns ?? []) log.push({ type: 'returned', items: (r.items ?? []).map((i) => ({ ...i })) });
+  return log;
 }
 
 const isInt = (v) => Number.isInteger(v);
@@ -124,6 +134,9 @@ export function restoreSnapshot(raw) {
       allocations: raw.allocations.map((a) => ({ ...a })),
       shipments: raw.shipments.map((s) => ({ items: (s.items ?? []).map((i) => ({ ...i })) })),
       returns: raw.returns.map((s) => ({ items: (s.items ?? []).map((i) => ({ ...i })) })),
+      log: Array.isArray(raw.log)
+        ? raw.log.map((e) => ({ type: e.type, items: (e.items ?? []).map((i) => ({ ...i })) }))
+        : orderLogOf(raw),
     };
     state.orders.set(raw.orderId, order);
     // Резервы, которые заказ ещё держит: всё распределённое минус отгруженное.

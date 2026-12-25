@@ -83,11 +83,13 @@ class Store {
     this.io = io;
     this.state = createState();
     this.records = []; // история по порядку seq (только то, что есть в файлах)
+    this.fileRecords = []; // все записи, лежащие в файлах (включая часть архива ниже снимка)
     this.journal = []; // строки, лежащие в journal.jsonl
     this.archivedTo = 0; // последний seq, лежащий в архиве
 
     this.base = null; // снимок, если начало истории вывезено
     this.gone = false;
+    this.goneUpTo = 0; // последний seq, которого уже нет в файлах (начало истории вывезено)
     this.queue = Promise.resolve();
   }
 
@@ -141,6 +143,7 @@ class Store {
         if (snap.seq === 0) throw corrupt(1);
         this.base = snap;
         this.gone = true;
+        this.goneUpTo = snap.seq;
         this.archivedTo = snap.seq;
         this.buildState();
         return;
@@ -172,6 +175,7 @@ class Store {
       const last = archived.length ? archived[archived.length - 1] : null;
       const journal = this.parseChain(fresh, last ? last.seq + 1 : 1, last ? last.hash : ZERO_HASH);
       this.records = [...archived, ...journal];
+      this.fileRecords = [...this.records];
       this.journal = journalLines.map((l) => `${l}\n`);
       this.archivedTo = last ? last.seq : 0;
       this.buildState();
@@ -199,11 +203,15 @@ class Store {
       throw corrupt(snap.seq + 1);
     }
     const rest = this.parseChain(restLines, snap.seq + 1, snap.head);
+    // В файлах может остаться часть архива ниже снимка: её тоже отдаём в events,
+    // но в состояние она не применяется — она уже в снимке.
     this.records = rest;
+    this.fileRecords = [...before, ...rest];
     this.journal = fresh.map((l) => `${l}\n`);
     this.archivedTo = snap.seq;
     this.base = snap;
     this.gone = true;
+    this.goneUpTo = firstSeq - 1;
     this.buildState();
   }
 
@@ -260,6 +268,7 @@ class Store {
       throw new AppError('WRITE_FAILED', `запись журнала не удалась: ${e && e.message}`);
     }
     this.records.push(record);
+    this.fileRecords.push(record);
     this.journal.push(line);
     apply(this.state, record);
     if (idem !== null) this.state.keys.set(idem, record);
@@ -308,7 +317,7 @@ class Store {
 
   async events({ after, limit } = {}) {
     const q = parseEventsQuery({ after, limit });
-    return eventsReport(this.records, q, this.gone, this.base);
+    return eventsReport(this.fileRecords, q, this.goneUpTo);
   }
 
   async compact() {

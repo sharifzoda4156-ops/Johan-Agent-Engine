@@ -214,6 +214,38 @@ test('вывоз только ранних архивов: снимок покр
   assert.equal((await again.stock({ asOf: T0 - 1 }).catch((e) => e)).code, 'HISTORY_GONE');
 });
 
+test('вывоз начала архива: events за вывезенную часть — HISTORY_GONE, а не молчание', async () => {
+  const dir = await tmp();
+  const store = await seed(dir); // seq 1..3
+  await store.compact();
+  await store.execute('receive', { warehouse: 'main', lines: [{ sku: 'b', lot: 'L1', qty: 1, unitCost: 1 }] }); // seq 4
+  // Вывозим первый архив (1..3): в файлах остаются 4, снимок покрывает 1..3.
+  await fs.unlink(path.join(dir, 'archive', '000000000001-000000000003.jsonl'));
+  const again = await openStore(dir, { clock: () => T0 + 1000 });
+  // next = after + 1 вывезен → ошибка, даже если более поздние события в файлах есть.
+  for (const after of [0, 1, 2]) {
+    const err = await again.events({ after }).catch((e) => e);
+    assert.equal(err.code, 'HISTORY_GONE', `after=${after}`);
+    assert.equal(err.status, 410, `after=${after}`);
+  }
+  assert.equal((await again.events({}).catch((e) => e)).code, 'HISTORY_GONE');
+  // after = 3 → следующее (4) в файлах.
+  assert.deepEqual((await again.events({ after: 3 })).events.map((e) => e.seq), [4]);
+
+  // Часть архива ниже снимка осталась: её события тоже в файлах и отдаются.
+  const dir2 = await tmp();
+  const s2 = await seed(dir2); // 1..3
+  await s2.compact();
+  await s2.execute('receive', { warehouse: 'main', lines: [{ sku: 'b', lot: 'L1', qty: 1, unitCost: 1 }] }); // 4
+  await s2.compact(); // архив 4..4, снимок 1..4
+  await s2.execute('receive', { warehouse: 'main', lines: [{ sku: 'c', lot: 'L1', qty: 1, unitCost: 1 }] }); // 5
+  // Вывозим только 1..3; 4 (ниже снимка) и 5 остаются в файлах.
+  await fs.unlink(path.join(dir2, 'archive', '000000000001-000000000003.jsonl'));
+  const s3 = await openStore(dir2, { clock: () => T0 + 1000 });
+  assert.equal((await s3.events({ after: 2 }).catch((e) => e)).code, 'HISTORY_GONE');
+  assert.deepEqual((await s3.events({ after: 3 })).events.map((e) => e.seq), [4, 5]);
+});
+
 test('архив вывезен, а годного снимка нет — JOURNAL_CORRUPT, а не пустой склад', async () => {
   const dir = await tmp();
   const store = await seed(dir);
@@ -252,4 +284,23 @@ test('сжатие во время записи очереди: идёт за к
   assert.equal(results[2].seq, 2);
   const again = await openStore(dir, { clock: () => T0 });
   assert.equal((await again.stock({})).items.length, 2);
+});
+
+test('снимок хранит журнал заказа: стоимость частичного возврата та же после сжатия', async () => {
+  const dir = await tmp();
+  const store = await openStore(dir, { clock: () => T0 });
+  await store.execute('receive', { warehouse: 'main', lines: [{ sku: 'a', lot: 'L1', qty: 3, unitCost: 1000 }], freight: 1000 });
+  await store.execute('reserve', { orderId: 'o1', lines: [{ sku: 'a', qty: 3 }] });
+  for (let i = 0; i < 2; i += 1) await store.execute('ship', { orderId: 'o1', lines: [{ sku: 'a', qty: 1 }] }); // 1333, 1334
+  await store.execute('return', { orderId: 'o1', lines: [{ sku: 'a', qty: 1 }] }); // 1334
+  await store.compact();
+  const again = await openStore(dir, { clock: () => T0 + 1000 });
+  // Возврат оставшейся единицы — 1333, а не пересчёт от полной отгрузки.
+  const back = await again.execute('return', { orderId: 'o1', lines: [{ sku: 'a', qty: 1 }] });
+  assert.equal(back.data.items[0].cost, 1333);
+  const shipped = await again.execute('ship', { orderId: 'o1' });
+  assert.equal(shipped.data.items[0].cost, 1333);
+  const last = await again.execute('return', { orderId: 'o1', lines: [{ sku: 'a', qty: 1 }] });
+  assert.equal(last.data.items[0].cost, 1333);
+  assert.deepEqual((await again.audit({})).money, { received: 4000, onHand: 4000, shipped: 0, writtenOff: 0 });
 });

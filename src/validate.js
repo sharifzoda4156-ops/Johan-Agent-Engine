@@ -21,12 +21,14 @@ function onlyFields(obj, allowed, where) {
 
 function text(value, name, max = 64) {
   if (typeof value !== 'string') fail(`${name}: ожидается строка`);
-  if (value.length === 0 || value.length > max) fail(`${name}: длина от 1 до ${max}`);
   if (!value.isWellFormed()) fail(`${name}: одиночный суррогат`);
+  // Длина — в символах Unicode (кодовых точках), а не в UTF-16 единицах.
+  let length = 0;
   for (const ch of value) {
-    const code = ch.codePointAt(0);
-    if (code <= 0x1f) fail(`${name}: управляющий символ`);
+    if (ch.codePointAt(0) <= 0x1f) fail(`${name}: управляющий символ`);
+    length += 1;
   }
+  if (length === 0 || length > max) fail(`${name}: длина от 1 до ${max}`);
   return value;
 }
 
