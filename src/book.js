@@ -646,14 +646,22 @@ export class Book {
     return { op: 'addSheet', name: op.name, index: idx };
   }
 
-  _execRenameSheet(op, ctx) {
+  _execRenameSheet(op, ctx, stash = null) {
     const s = this._need(op.sheet);
     if (this._sheetMap.has(op.name)) {
       throw new BookError('SHEET_EXISTS', `лист ${op.name} уже есть`);
     }
     this._ensureIndexFresh(ctx);
     const waiting = this._engine.sheetRefDeps.get(op.name);
-    if (waiting) for (const cell of waiting) ctx.directDirty.add(cell);
+    const preExistingTargetFormulas = [];
+    if (stash) stash.patchedCellObjs = [];
+    if (waiting) {
+      for (const cell of waiting) {
+        ctx.directDirty.add(cell);
+        preExistingTargetFormulas.push([cell.sheet.name, cell.r, cell.c, cell.input]);
+        if (stash) stash.patchedCellObjs.push({ cell, ast: cell.ast, input: cell.input, deps: cell.deps });
+      }
+    }
 
     const transform = { op: 'renameSheet', sheet: op.sheet, name: op.name };
     this._sheetMap.delete(op.sheet);
@@ -677,7 +685,7 @@ export class Book {
 
     this._renameTouchedSheet(ctx, op.sheet, op.name);
     ctx.needIndexRebuild = true;
-    return { op: 'renameSheet', from: op.sheet, to: op.name };
+    return { op: 'renameSheet', from: op.sheet, to: op.name, preExistingTargetFormulas };
   }
 
   _execRemoveSheet(op, ctx, stash) {
@@ -870,6 +878,9 @@ export class Book {
 
       case 'renameSheet': {
         this._execRenameSheet({ op: 'renameSheet', sheet: d.to, name: d.from }, ctx, null);
+        if (d.preExistingTargetFormulas && d.preExistingTargetFormulas.length > 0) {
+          this._applyFormulaAndNamePatches(d.preExistingTargetFormulas, [], ctx, stash);
+        }
         break;
       }
 

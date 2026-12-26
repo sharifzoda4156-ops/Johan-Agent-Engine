@@ -197,3 +197,27 @@ test('раздел 6: deleteRows/insertRows OT (рост/сжатие count, mov
   const resRedo = b4.apply(set('A1', '7'), { base: rBeforeRedo });
   assert.deepEqual(resRedo.ops, [{ op: 'set', at: 'Sheet1!A4', input: '7' }]);
 });
+
+test('undo renameSheet восстанавливает ссылку на ранее отсутствовавший лист без подмены', () => {
+  const b = createBook();
+  b.apply([
+    { op: 'addSheet', name: 'Other' },
+    set('A1', '42', 'Other'),
+    set('B1', '=Ghost!A1'),
+    set('B2', '=Other!A1'),
+  ]);
+  assert.equal(b.display('Sheet1!B1'), '#REF!');
+  assert.equal(b.display('Sheet1!B2'), '42');
+
+  b.apply({ op: 'renameSheet', sheet: 'Other', name: 'Ghost' });
+  assert.equal(b.get('Sheet1!B1').input, '=Ghost!A1');
+  assert.equal(b.display('Sheet1!B1'), '42');
+  assert.equal(b.get('Sheet1!B2').input, '=Ghost!A1');
+  assert.equal(b.display('Sheet1!B2'), '42');
+
+  b.undo();
+  assert.equal(b.get('Sheet1!B1').input, '=Ghost!A1');
+  assert.equal(b.display('Sheet1!B1'), '#REF!');
+  assert.equal(b.get('Sheet1!B2').input, '=Other!A1');
+  assert.equal(b.display('Sheet1!B2'), '42');
+});
