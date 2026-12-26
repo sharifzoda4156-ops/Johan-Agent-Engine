@@ -163,6 +163,7 @@ test('ошибки файла: BAD_FILE', () => {
   bad({ v: 2, rev: 0, sheets: [{ name: 'Sheet1', cells: { A1: { input: '1', type: 'number', value: '1e3' } } }], names: {}, history: { revs: [], undo: [], redo: [] } });
   bad({ v: 2, rev: 0, sheets: [{ name: 'Sheet1', cells: { A1: { input: '=1+', type: 'error', value: '#VALUE!' } } }], names: {}, history: { revs: [], undo: [], redo: [] } });
   bad({ v: 2, rev: 0, sheets: [{ name: 'Sheet1', cells: { A1: { input: '1', type: 'number', value: '1000000000000000000' } } }], names: {}, history: { revs: [], undo: [], redo: [] } });
+  bad({ v: 2, rev: 0, sheets: [{ name: 'Sheet1', cells: { A1: { input: '=1+1', type: 'empty', value: null } } }], names: {}, history: { revs: [], undo: [], redo: [] } });
   bad({ version: 1, sheets: [{ name: 'Sheet1', cells: { A1: null } }] });
   bad({ version: 1, sheets: [{ name: 'Sheet1', cells: { A1: 1e18 } }] });
   bad({ version: 1, sheets: [{ name: 'Sheet1', cells: {} }], names: { BAD: 'Sheet1!A0' } });

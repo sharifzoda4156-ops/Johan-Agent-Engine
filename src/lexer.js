@@ -122,7 +122,9 @@ export function tokenize(src) {
       fail(`непонятный символ в позиции ${pos + 1}`);
     }
     // Идентификатор / имя листа / адрес
-    if (isStartIdent.test(ch)) {
+    const cp = src.codePointAt(pos);
+    const cpChar = String.fromCodePoint(cp);
+    if (isStartIdent.test(cpChar)) {
       const re = /[\p{L}_][\p{L}\p{N}_]*/uy;
       re.lastIndex = pos;
       const m = re.exec(src);

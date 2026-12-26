@@ -134,6 +134,20 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertEqual(r.stdout, '{"error":"BAD_FILE"}\n')
 
+    def test_left_to_right_binary_and_long_criterion_digits(self):
+        longnum = "9" * 5001
+        data = book({
+            "A1": cell('=1+"x"+1/0', "error", "#VALUE!"),
+            "A2": cell('="x"+1/0', "error", "#DIV/0!"),
+            "B1": cell("'" + longnum, "text", longnum),
+            "B2": cell("10", "number", "10"),
+            "C1": cell(f'=SUMIF(B1,"={longnum}",B2)', "number", "0"),
+        })
+        path = self.write(data)
+        r = self.run_cli(path)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertTrue(json.loads(r.stdout)["ok"])
+
     def test_long_chain_and_long_formula(self):
         cells = {"A1": cell("1", "number", "1")}
         for i in range(2, 1501):

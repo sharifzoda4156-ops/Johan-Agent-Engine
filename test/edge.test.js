@@ -10,6 +10,28 @@ import { parse, renderFormula } from '../src/parser.js';
 const set = (at, input) => ({ op: 'set', at, input });
 const tmp = (name = 'book.json') => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gb-edge-')), name);
 
+test('длинные дроби, левоассоциативные ошибки и не-BMP идентификаторы', () => {
+  const book = createBook();
+  const longFrac = '0.' + '1'.repeat(5001);
+  book.apply([
+    set('Sheet1!A1', longFrac),
+    set('Sheet1!A2', `=${longFrac}`),
+    set('Sheet1!A3', '=1+"x"+1/0'),
+    set('Sheet1!A4', '="x"+1/0'),
+    { op: 'defineName', name: '𐐀', ref: 'Sheet1!A1' },
+    set('Sheet1!A5', '=𐐀+1'),
+    { op: 'addSheet', name: '𐐀' },
+    set('𐐀!A1', '7'),
+    set('Sheet1!A6', '=𐐀!A1+1'),
+  ]);
+  assert.equal(book.display('Sheet1!A1'), '0.111111111111');
+  assert.equal(book.display('Sheet1!A2'), '0.111111111111');
+  assert.equal(book.display('Sheet1!A3'), '#VALUE!');
+  assert.equal(book.display('Sheet1!A4'), '#DIV/0!');
+  assert.equal(book.display('Sheet1!A5'), '1.111111111111');
+  assert.equal(book.display('Sheet1!A6'), '8');
+});
+
 test('каноническая запись: $ при совпадающих строках и столбцах', () => {
   assert.equal(renderFormula(parse('=$A1:A$2')), '=$A1:A$2');
   assert.equal(renderFormula(parse('=A$1:B1')), '=A$1:B1');
@@ -100,6 +122,17 @@ test('отмена copy и move, атомарный откат пачки с у�
   assert.equal(book.rev, rev);
   assert.deepEqual(book.sheets(), ['Sheet1', 'B']);
   assert.equal(book.get('Sheet1!C1').type, 'empty');
+});
+
+test('устаревшие удаления строк и столбцов обрезаются по краю листа', () => {
+  const book = createBook();
+  book.apply({ op: 'insertRows', sheet: 'Sheet1', at: 99995, count: 5 });
+  const res = book.apply({ op: 'deleteRows', sheet: 'Sheet1', at: 99990, count: 10 }, { base: 0 });
+  assert.deepEqual(res.ops, [{ op: 'deleteRows', sheet: 'Sheet1', at: 99990, count: 11 }]);
+  const cols = createBook();
+  cols.apply({ op: 'insertCols', sheet: 'Sheet1', at: 'ZW', count: 5 });
+  const rc = cols.apply({ op: 'deleteCols', sheet: 'Sheet1', at: 'ZS', count: 6 }, { base: 0 });
+  assert.deepEqual(rc.ops, [{ op: 'deleteCols', sheet: 'Sheet1', at: 'ZS', count: 8 }]);
 });
 
 test('устаревшие правки: формула через move, колонки и конфликты', () => {

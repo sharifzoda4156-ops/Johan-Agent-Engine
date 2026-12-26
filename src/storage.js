@@ -88,6 +88,7 @@ function parseCellRecord(sheetName, addr, rec, historyIds) {
   if (!['number', 'text', 'bool', 'error', 'empty'].includes(type)) bad('неизвестный тип ячейки');
   const value = valueFromStored(type, rec.value, 'BAD_FILE');
   if (rec.input.startsWith('=')) {
+    if (type === 'empty') bad('пустая формула не может иметь тип empty');
     let ast;
     try {
       ast = parse(rec.input);

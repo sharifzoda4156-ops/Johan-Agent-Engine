@@ -4,6 +4,11 @@ import re
 import sys
 import unicodedata
 
+try:
+    sys.set_int_max_str_digits(0)
+except AttributeError:
+    pass
+
 SCALE_DIGITS = 12
 SCALE = 10 ** 12
 LIMIT = 10 ** 18 * SCALE
@@ -129,11 +134,11 @@ def parse_decimal(text, limit=True):
     digits_str = int_raw + frac_raw
     frac_len = len(frac_raw) - int(exp_text or 0)
     digits_str = digits_str.lstrip("0") or "0"
+    if abs(frac_len) > 1000000:
+        return None
     if frac_len < 0:
         digits_str += "0" * (-frac_len)
         frac_len = 0
-    if len(digits_str) > 5000:
-        return None
     digits = int(digits_str)
     if frac_len <= SCALE_DIGITS:
         scaled = digits * (10 ** (SCALE_DIGITS - frac_len))
@@ -697,10 +702,10 @@ class Evaluator:
             return v
         if t == "binary":
             _, ops, args = node
-            vals = [self.eval(a, formula_sheet) for a in args]
-            acc = vals[0]
+            acc = self.eval(args[0], formula_sheet)
             for i, op in enumerate(ops):
-                acc = self.binary_value(op, acc, vals[i + 1])
+                b = self.eval(args[i + 1], formula_sheet)
+                acc = self.binary_value(op, acc, b)
             return acc
         if t == "call":
             return self.call(node[1], node[2], formula_sheet)

@@ -699,9 +699,10 @@ export class Book {
             if (h <= r1) {
               r1 += k; r2 += k;
               if (r1 > MAX_ROW) conflict();
+              if (r2 > MAX_ROW) r2 = MAX_ROW;
             } else if (h <= r2) {
               r2 += k;
-              if (r2 > MAX_ROW) conflict();
+              if (r2 > MAX_ROW) r2 = MAX_ROW;
             }
           } else {
             if (r2 < h) {
@@ -753,9 +754,10 @@ export class Book {
             if (h <= c1) {
               c1 += k; c2 += k;
               if (c1 > MAX_COL) conflict();
+              if (c2 > MAX_COL) c2 = MAX_COL;
             } else if (h <= c2) {
               c2 += k;
-              if (c2 > MAX_COL) conflict();
+              if (c2 > MAX_COL) c2 = MAX_COL;
             }
           } else {
             if (c2 < h) {

@@ -63,10 +63,10 @@ export class Evaluator {
         return v;
       }
       case 'binary': {
-        const vals = node.args.map((a) => this.eval(a, sheet));
-        let acc = vals[0];
+        let acc = this.eval(node.args[0], sheet);
         for (let i = 0; i < node.ops.length; i++) {
-          acc = this.binaryValue(node.ops[i], acc, vals[i + 1]);
+          const b = this.eval(node.args[i + 1], sheet);
+          acc = this.binaryValue(node.ops[i], acc, b);
         }
         return acc;
       }

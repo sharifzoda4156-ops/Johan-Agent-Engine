@@ -31,7 +31,9 @@ export function parseDecimal(text) {
   const [, signText, intRaw, fracRaw = '', expText] = m;
   if (intRaw === '' && fracRaw === '') return null;
   let digitsStr = (intRaw || '') + fracRaw;
-  let fracLen = fracRaw.length - Number(expText ?? 0);
+  const exp = Number(expText ?? 0);
+  if (!Number.isFinite(exp) || Math.abs(exp) > 1000000) return null;
+  let fracLen = fracRaw.length - exp;
   // Убираем ведущие нули, сохраняя длину дробной части.
   digitsStr = digitsStr.replace(/^0+(?=[0-9])/, '');
   if (fracLen < 0) {
@@ -39,7 +41,6 @@ export function parseDecimal(text) {
     fracLen = 0;
   }
   digitsStr = digitsStr.replace(/^0+$/, '0');
-  if (digitsStr.length > 5000) return null;
   const sign = signText === '-' ? -1n : 1n;
   const digits = BigInt(digitsStr || '0');
   let scaled;
