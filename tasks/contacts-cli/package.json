@@ -1,0 +1,6 @@
+{
+  "name": "contacts-cli",
+  "version": "1.0.0",
+  "private": true,
+  "bin": { "contacts": "src/index.js" }
+}
