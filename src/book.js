@@ -271,14 +271,26 @@ function transformAddrByAction(addr, action) {
   }
 }
 
-function transformPrepared(p0, action) {
+function transformPrepared(p0, action, order) {
   const p = clonePrepared(p0);
   const ai = actionInternal(action);
   const op = action.op;
   if (op === 'noop') return p;
   if (p.kind === 'addSheet') {
-    if (op === 'addSheet' && p.index !== undefined && action.index !== undefined) {
-      if (p.index >= action.index) p.index += 1;
+    if (p.index !== undefined) {
+      if (order) {
+        if (p.index > order.length) p.index = order.length;
+        if (op === 'addSheet') {
+          let ins = action.index;
+          if (typeof ins !== 'number' || ins > order.length) ins = order.length;
+          if (p.index >= ins) p.index += 1;
+        } else if (op === 'removeSheet') {
+          const idx = order.indexOf(action.sheet);
+          if (idx !== -1 && idx < p.index) p.index -= 1;
+        }
+      } else if (op === 'addSheet' && action.index !== undefined) {
+        if (p.index >= action.index) p.index += 1;
+      }
     }
     return p;
   }
@@ -528,6 +540,32 @@ function parseNameRefString(s) {
   };
 }
 
+function parseV1NameRef(s) {
+  if (typeof s !== 'string') throw new BookError('BAD_FILE', 'неверная ссылка имени');
+  if (s === '#REF!') return { refError: true };
+  const i = s.lastIndexOf('!');
+  if (i < 1) throw new BookError('BAD_FILE', 'неверная ссылка имени');
+  let sheet = s.slice(0, i);
+  if (sheet.length >= 2 && sheet[0] === "'" && sheet[sheet.length - 1] === "'") {
+    sheet = sheet.slice(1, -1).replaceAll("''", "'");
+  }
+  if (!validSheetName(sheet)) throw new BookError('BAD_FILE', 'неверное имя листа');
+  const rest = s.slice(i + 1);
+  const parts = rest.split(':');
+  if (parts.length > 2 || parts.some((part) => !part)) {
+    throw new BookError('BAD_FILE', 'неверный диапазон');
+  }
+  const a = parseCellRefWithDollar(parts[0]);
+  if (parts.length === 1) return { sheet, from: a, to: a, isRange: false };
+  const b = parseCellRefWithDollar(parts[1]);
+  return {
+    sheet,
+    from: { row: Math.min(a.row, b.row), col: Math.min(a.col, b.col) },
+    to: { row: Math.max(a.row, b.row), col: Math.max(a.col, b.col) },
+    isRange: true,
+  };
+}
+
 function sameDef(a, b) {
   if (!a && !b) return true;
   if (!a || !b) return false;
@@ -705,7 +743,25 @@ export class Book {
     this.rev = 0;
     this.undoStack = [];
     this.redoStack = [];
-    this.history = [{ actions: [] }];
+    this.history = [{ actions: [], order: ['Sheet1'] }];
+    this.preserveHistory = false;
+    this.historyPresent = false;
+    this.loadedHistoryRaw = undefined;
+  }
+
+  static #orderAfter(order, action) {
+    if (!order) return;
+    if (action.op === 'addSheet') {
+      let idx = action.index;
+      if (typeof idx !== 'number' || idx > order.length) idx = order.length;
+      order.splice(idx, 0, action.name);
+    } else if (action.op === 'removeSheet') {
+      const idx = order.indexOf(action.sheet);
+      if (idx !== -1) order.splice(idx, 1);
+    } else if (action.op === 'renameSheet') {
+      const idx = order.indexOf(action.sheet);
+      if (idx !== -1) order[idx] = action.name;
+    }
   }
 
   sheets() {
@@ -796,10 +852,14 @@ export class Book {
       }
       for (let r = base + 1; r <= this.rev; r++) {
         const entry = this.history[r];
+        const prevOrder = this.history[r - 1]?.order;
+        let order = Array.isArray(prevOrder) ? [...prevOrder] : null;
         const actions = entry?.actions ?? [];
         for (const action of actions) {
-          prepared = prepared.map((p) => transformPrepared(p, action));
+          prepared = prepared.map((p) => transformPrepared(p, action, order));
+          if (order) Book.#orderAfter(order, action);
         }
+        if (Array.isArray(entry?.order)) order = [...entry.order];
       }
     }
     const before = this.#snapshot();
@@ -820,7 +880,8 @@ export class Book {
     const record = { ops: stored, before, after };
     this.undoStack.push(record);
     this.redoStack = [];
-    this.history[this.rev] = { actions: stored.map(clonePlain) };
+    this.preserveHistory = false;
+    this.history[this.rev] = { actions: stored.map(clonePlain), order: this.sheetsArr.map((s) => s.name) };
     return { rev: this.rev, ops: applied.map(clonePlain) };
   }
 
@@ -830,7 +891,8 @@ export class Book {
     const actions = inverseActions(record.ops);
     this.#restoreWithRecalc(record.before, actions);
     this.rev += 1;
-    this.history[this.rev] = { actions };
+    this.preserveHistory = false;
+    this.history[this.rev] = { actions, order: this.sheetsArr.map((s) => s.name) };
     this.redoStack.push(record);
     return { rev: this.rev };
   }
@@ -838,10 +900,11 @@ export class Book {
   redo() {
     if (!this.redoStack.length) throw new BookError('NOTHING_TO_REDO', 'нечего повторять');
     const record = this.redoStack.pop();
-    const actions = record.ops.map((op) => ({ ...op }));
+    const actions = record.ops.map((op) => clonePlain(op));
     this.#restoreWithRecalc(record.after, actions);
     this.rev += 1;
-    this.history[this.rev] = { actions };
+    this.preserveHistory = false;
+    this.history[this.rev] = { actions, order: this.sheetsArr.map((s) => s.name) };
     this.undoStack.push(record);
     return { rev: this.rev };
   }
@@ -853,6 +916,7 @@ export class Book {
     }
     return {
       baselines,
+      baselineNames: new Map(this.nameMap),
       dirtyCells: new Set(),
       removed: [],
       touchedRects: [],
@@ -1330,10 +1394,17 @@ export class Book {
       const idx = cellToNode.get(cell);
       if (idx !== undefined) dirty[idx] = 1;
     }
-    if (ctx.changedNames.size) {
+    let changedNames = ctx.changedNames;
+    if (ctx.baselineNames) {
+      changedNames = new Set();
+      for (const nm of ctx.changedNames) {
+        if (!sameDef(ctx.baselineNames.get(nm), this.nameMap.get(nm))) changedNames.add(nm);
+      }
+    }
+    if (changedNames.size) {
       for (const node of nodes) {
         for (const nm of node.analysis.usedNames) {
-          if (ctx.changedNames.has(nm)) { dirty[node.index] = 1; break; }
+          if (changedNames.has(nm)) { dirty[node.index] = 1; break; }
         }
       }
     }
@@ -1451,14 +1522,14 @@ export class Book {
   }
 
   #restoreWithRecalc(snap, actions) {
-    const preValues = new Map();
+    const preCells = new Map();
     const preNames = new Map(this.nameMap);
     const preSheetNames = new Set(this.sheetsArr.map((s) => s.name));
     const pred = new Map();
     for (const sh of this.sheetsArr) {
       for (const e of sh.queryRect(1, 1, MAX_ROW, MAX_COL)) {
         const key = `${sh.name}!${e.addr}`;
-        preValues.set(key, e.cell.value);
+        preCells.set(key, { sheet: sh.name, row: e.row, col: e.col, value: e.cell.value });
         pred.set(key, {
           sheet: sh.name, row: e.row, col: e.col, cell: e.cell,
           ast: e.cell.formula ? e.cell.ast : null, dirty: false, moved: false,
@@ -1467,6 +1538,7 @@ export class Book {
     }
     const ctx = {
       baselines: new Map(),
+      baselineNames: new Map(preNames),
       dirtyCells: new Set(),
       removed: [],
       touchedRects: [],
@@ -1494,17 +1566,20 @@ export class Book {
         ctx.changedNames.add(name);
       }
     }
-    for (const action of actions) {
-      if (action.op === 'addSheet' && action.name) ctx.addedSheets.add(action.name);
+    for (const sh of this.sheetsArr) {
+      if (!preSheetNames.has(sh.name)) ctx.addedSheets.add(sh.name);
     }
+    const postKeys = new Set();
     for (const sh of this.sheetsArr) {
       for (const e of sh.queryRect(1, 1, MAX_ROW, MAX_COL)) {
         const key = `${sh.name}!${e.addr}`;
+        postKeys.add(key);
         const ex = pred.get(key);
         const cell = e.cell;
+        const pre = preCells.get(key);
         let baseline;
         if (ex) baseline = ex.cell.value;
-        else baseline = preValues.has(key) ? preValues.get(key) : null;
+        else baseline = pre ? pre.value : null;
         ctx.baselines.set(cell, baseline);
         if (cell.formula) {
           const matched = ex && ex.ast !== null
@@ -1513,6 +1588,11 @@ export class Book {
           ctx.oldCycleCells.set(cell, oldCycle);
           if (!matched || (ex && (ex.dirty || ex.moved))) ctx.dirtyCells.add(cell);
         }
+      }
+    }
+    for (const [key, pre] of preCells) {
+      if (!postKeys.has(key) && pre.value !== null) {
+        ctx.removed.push({ sheet: pre.sheet, row: pre.row, col: pre.col, oldValue: pre.value });
       }
     }
     this.#recalculate(ctx);
@@ -1536,11 +1616,7 @@ export class Book {
       });
       return;
     }
-    if (op === 'set') {
-      const ai = actionInternal(action);
-      pred.delete(`${ai.sheet}!${cellName({ row: ai.row, col: ai.col })}`);
-      return;
-    }
+    if (op === 'set') return;
     if (op === 'renameSheet') {
       const next = new Map();
       for (const e of pred.values()) {
@@ -1658,18 +1734,17 @@ export class Book {
   }
 
   #sheetToData(sh) {
-    const cells = {};
+    const cells = Object.create(null);
     const keys = [...sh.cells.keys()].sort(compareCells);
     for (const addr of keys) {
       const cell = sh.cells.get(addr);
-      if (cell.value === null && cell.input === '') continue;
       cells[addr] = this.#cellToData(cell);
     }
     return { name: sh.name, cells };
   }
 
   #namesToData(map) {
-    const out = {};
+    const out = Object.create(null);
     const keys = [...map.keys()].sort(compareCodePoints);
     for (const name of keys) {
       const def = map.get(name);
@@ -1686,6 +1761,16 @@ export class Book {
   }
 
   #toFileData() {
+    if (this.preserveHistory) {
+      const data = {
+        v: 2,
+        rev: this.rev,
+        sheets: this.sheetsArr.map((s) => this.#sheetToData(s)),
+        names: this.#namesToData(this.nameMap),
+      };
+      if (this.historyPresent) data.history = this.loadedHistoryRaw;
+      return data;
+    }
     const states = [];
     const stateId = new Map();
     const idOf = (snap) => {
@@ -1701,7 +1786,11 @@ export class Book {
     const redo = this.redoStack.map((rec) => ({
       ops: rec.ops, before: idOf(rec.before), after: idOf(rec.after),
     }));
-    const log = this.history.map((h) => ({ actions: h?.actions ?? [] }));
+    const log = this.history.map((h) => {
+      const entry = { actions: h?.actions ?? [] };
+      if (Array.isArray(h?.order)) entry.order = h.order.slice();
+      return entry;
+    });
     return {
       v: 2,
       rev: this.rev,
@@ -1764,8 +1853,11 @@ export class Book {
         const cycle = isError(value) && value.code === '#CYCLE!';
         cells.set(addr, new Cell(formatFormula(ast), ast, value, cycle));
       } else {
-        if (value === null && raw.input !== '') {
+        if (raw.type === 'empty' && raw.input !== '') {
           throw new BookError('BAD_FILE', `${where}: пустая ячейка с вводом`);
+        }
+        if (raw.type !== 'empty' && raw.input === '') {
+          throw new BookError('BAD_FILE', `${where}: пустой ввод не пустой ячейки`);
         }
         cells.set(addr, new Cell(raw.input, null, value, false));
       }
@@ -1846,7 +1938,7 @@ export class Book {
     this.redoStack = [];
     this.history = Array.from({ length: this.rev + 1 }, () => ({ actions: [] }));
     const hist = data.history;
-    if (hist !== undefined && hist !== null) {
+    if (hist !== undefined) {
       if (!isPlainObject(hist)) throw new BookError('BAD_FILE', 'history не объект');
       for (const k of Object.keys(hist)) {
         if (!['log', 'states', 'undo', 'redo'].includes(k)) {
@@ -1874,7 +1966,14 @@ export class Book {
           if (!isPlainObject(entry) || !Array.isArray(entry.actions)) {
             throw new BookError('BAD_FILE', 'запись log');
           }
-          this.history[i] = { actions: entry.actions };
+          const rec = { actions: entry.actions };
+          if (entry.order !== undefined) {
+            if (!Array.isArray(entry.order) || entry.order.some((x) => typeof x !== 'string')) {
+              throw new BookError('BAD_FILE', 'порядок листов в log');
+            }
+            rec.order = entry.order.slice();
+          }
+          this.history[i] = rec;
         }
       }
       const loadStack = (arr) => {
@@ -1893,6 +1992,9 @@ export class Book {
       this.undoStack = loadStack(hist.undo);
       this.redoStack = loadStack(hist.redo);
     }
+    this.preserveHistory = true;
+    this.historyPresent = Object.prototype.hasOwnProperty.call(data, 'history');
+    this.loadedHistoryRaw = this.historyPresent ? hist : undefined;
   }
 
   #loadV1(data) {
@@ -1953,11 +2055,13 @@ export class Book {
     let names = new Map();
     if (data.names) {
       for (const [name, ref] of Object.entries(data.names)) {
+        if (!isRangeName(name)) throw new BookError('BAD_FILE', 'негодное имя диапазона');
         if (typeof ref !== 'string') throw new BookError('BAD_FILE', 'ссылка имени');
         let def;
         try {
-          const a = parseOpAddress(ref);
-          if (!sheetSet.has(a.sheet)) def = { refError: true };
+          const a = parseV1NameRef(ref);
+          if (a.refError) def = { refError: true };
+          else if (!sheetSet.has(a.sheet)) def = { refError: true };
           else def = {
             sheet: a.sheet, from: a.from, to: a.to, isRange: a.isRange,
           };
@@ -1971,9 +2075,11 @@ export class Book {
     this.rev = 0;
     this.undoStack = [];
     this.redoStack = [];
-    this.history = [{ actions: [] }];
+    this.preserveHistory = false;
+    this.history = [{ actions: [], order: sheets.map((s) => s.name) }];
     const ctx = {
       baselines: new Map(),
+      baselineNames: new Map(names),
       dirtyCells: new Set(),
       removed: [],
       touchedRects: [],
