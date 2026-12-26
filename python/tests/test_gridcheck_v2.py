@@ -182,6 +182,13 @@ class GridcheckV2Test(unittest.TestCase):
             self.assertEqual(res.returncode, 2)
             self.assertEqual(res.stdout, '{"error":"BAD_FILE"}\n')
 
+            nan = os.path.join(d, "nan.json")
+            with open(nan, "w", encoding="utf-8") as f:
+                f.write('{"history":NaN,"sheets":[{"cells":{},"name":"Sheet1"}],"v":2}\n')
+            res = run_cli(nan)
+            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+            self.assertEqual(res.stdout, '{"error":"BAD_FILE"}\n')
+
             bad_formula = os.path.join(d, "badf.json")
             write_v2(bad_formula, [sheet("Sheet1", {
                 "A1": cell("=1+", "error", "#VALUE!"),

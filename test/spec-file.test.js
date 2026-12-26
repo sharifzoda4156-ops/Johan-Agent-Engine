@@ -350,3 +350,35 @@ test('версия 1: диапазонное имя и несколько нер
   assert.equal(b.get('Sheet1!B2').value, '=SUM()');
   assert.equal(b.display('Sheet1!B1'), '=AAA1');
 });
+
+test('история не раздувается: состояния хранятся дельтами от текущих листов', { timeout: 30000 }, () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'book.json');
+  const b = createBook();
+  const ops = [set('Sheet1', 'A1', '1')];
+  for (let i = 2; i <= 5000; i++) ops.push(set('Sheet1', `A${i}`, `=A${i - 1}+1`));
+  b.apply(ops);
+  b.apply(set('Sheet1', 'A1', '2'));
+  b.undo();
+  b.redo();
+  b.apply(set('Sheet1', 'A1', '3'));
+  b.save(file);
+  const raw = fs.readFileSync(file, 'utf8');
+  const doc = JSON.parse(raw);
+  const sheetsSize = JSON.stringify(doc.sheets).length;
+  const historySize = JSON.stringify(doc.history).length;
+  assert.ok(historySize < sheetsSize, `история ${historySize} против листов ${sheetsSize}`);
+  const o = openBook(file);
+  assert.equal(o.display('Sheet1!A5000'), '5002');
+  o.undo();
+  assert.equal(o.display('Sheet1!A5000'), '5001');
+  o.undo();
+  assert.equal(o.display('Sheet1!A5000'), '5000');
+  o.redo();
+  assert.equal(o.display('Sheet1!A5000'), '5001');
+  const file2 = path.join(dir, 'book2.json');
+  o.save(file2);
+  const o2 = openBook(file2);
+  o2.undo();
+  assert.equal(o2.display('Sheet1!A5000'), '5000');
+});

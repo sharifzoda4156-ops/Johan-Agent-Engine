@@ -877,18 +877,24 @@ export class Book {
     this.rev += 1;
     const after = this.#snapshot();
     const stored = applied.map(clonePlain);
-    const record = { ops: stored, before, after };
+    const record = { rev: this.rev, before, after };
     this.undoStack.push(record);
     this.redoStack = [];
     this.preserveHistory = false;
-    this.history[this.rev] = { actions: stored.map(clonePlain), order: this.sheetsArr.map((s) => s.name) };
+    this.history[this.rev] = { actions: stored, order: this.sheetsArr.map((s) => s.name) };
     return { rev: this.rev, ops: applied.map(clonePlain) };
+  }
+
+  #recordOps(record) {
+    if (record.ops) return record.ops;
+    const entry = this.history[record.rev];
+    return entry && Array.isArray(entry.actions) ? entry.actions : [];
   }
 
   undo() {
     if (!this.undoStack.length) throw new BookError('NOTHING_TO_UNDO', 'нечего отменять');
     const record = this.undoStack.pop();
-    const actions = inverseActions(record.ops);
+    const actions = inverseActions(this.#recordOps(record));
     this.#restoreWithRecalc(record.before, actions);
     this.rev += 1;
     this.preserveHistory = false;
@@ -900,7 +906,7 @@ export class Book {
   redo() {
     if (!this.redoStack.length) throw new BookError('NOTHING_TO_REDO', 'нечего повторять');
     const record = this.redoStack.pop();
-    const actions = record.ops.map((op) => clonePlain(op));
+    const actions = this.#recordOps(record).map((op) => clonePlain(op));
     this.#restoreWithRecalc(record.after, actions);
     this.rev += 1;
     this.preserveHistory = false;
@@ -1515,6 +1521,21 @@ export class Book {
     };
   }
 
+  #snapInfo(snap) {
+    if (snap.contentOnly) return snap;
+    const cellsBySheet = new Map();
+    for (const sh of snap.sheets) {
+      const m = new Map();
+      for (const [addr, cell] of sh.cells) m.set(addr, cell.input);
+      cellsBySheet.set(sh.name, m);
+    }
+    return {
+      order: snap.sheets.map((s) => s.name),
+      cellsBySheet,
+      names: snap.names,
+    };
+  }
+
   #restore(snap) {
     this.sheetsArr = snap.sheets.map((s) => s.clone());
     this.sheetMap = new Map(this.sheetsArr.map((s) => [s.name, s]));
@@ -1547,7 +1568,34 @@ export class Book {
       oldCycleCells: new Map(),
     };
     for (const action of actions) this.#simulateAction(pred, action, ctx);
-    this.#restore(snap);
+    if (snap.contentOnly) {
+      const targetSheets = [];
+      for (const name of snap.order) {
+        const inputs = snap.cellsBySheet.get(name) ?? new Map();
+        const cells = new Map();
+        for (const [addr, input] of inputs) {
+          if (input.startsWith('=')) {
+            const ast = parse(input);
+            const key = `${name}!${addr}`;
+            const ex = pred.get(key);
+            const matched = ex && ex.ast !== null && formatFormula(ex.ast) === formatFormula(ast);
+            const keepPre = matched && !(ex.dirty || ex.moved);
+            const value = keepPre ? ex.cell.value : null;
+            const cycle = keepPre ? ex.cell.cycle : false;
+            cells.set(addr, new Cell(input, ast, value, cycle));
+          } else {
+            const value = input === '' ? null : parseInput(input);
+            cells.set(addr, new Cell(input, null, value, false));
+          }
+        }
+        targetSheets.push(new Sheet(name, cells));
+      }
+      this.sheetsArr = targetSheets;
+      this.sheetMap = new Map(targetSheets.map((s) => [s.name, s]));
+      this.nameMap = new Map(snap.names);
+    } else {
+      this.#restore(snap);
+    }
     const structuralActions = actions.some((a) => [
       'insertRows', 'deleteRows', 'insertCols', 'deleteCols', 'move',
       'renameSheet', 'removeSheet', 'addSheet',
@@ -1753,11 +1801,34 @@ export class Book {
     return out;
   }
 
-  #stateToData(snap) {
-    return {
-      sheets: snap.sheets.map((s) => this.#sheetToData(s)),
-      names: this.#namesToData(snap.names),
-    };
+  #stateToData(snap, currentBySheet) {
+    const info = this.#snapInfo(snap);
+    const sheets = [];
+    for (const name of info.order) {
+      const stateCells = info.cellsBySheet.get(name) ?? new Map();
+      const current = currentBySheet.get(name) ?? new Map();
+      let changes = 0;
+      for (const [addr, input] of stateCells) {
+        if (current.get(addr) !== input) changes++;
+      }
+      for (const addr of current.keys()) {
+        if (!stateCells.has(addr)) changes++;
+      }
+      const out = Object.create(null);
+      if (stateCells.size <= changes) {
+        for (const [addr, input] of stateCells) out[addr] = input;
+        sheets.push({ name, full: true, cells: out });
+      } else {
+        for (const [addr, input] of stateCells) {
+          if (current.get(addr) !== input) out[addr] = input;
+        }
+        for (const addr of current.keys()) {
+          if (!stateCells.has(addr)) out[addr] = null;
+        }
+        sheets.push({ name, cells: out });
+      }
+    }
+    return { names: this.#namesToData(info.names), sheets };
   }
 
   #toFileData() {
@@ -1771,21 +1842,26 @@ export class Book {
       if (this.historyPresent) data.history = this.loadedHistoryRaw;
       return data;
     }
+    const currentBySheet = new Map();
+    for (const sh of this.sheetsArr) {
+      const m = new Map();
+      for (const [addr, cell] of sh.cells) m.set(addr, cell.input);
+      currentBySheet.set(sh.name, m);
+    }
     const states = [];
     const stateId = new Map();
     const idOf = (snap) => {
       if (!stateId.has(snap)) {
         stateId.set(snap, states.length);
-        states.push(this.#stateToData(snap));
+        states.push(this.#stateToData(snap, currentBySheet));
       }
       return stateId.get(snap);
     };
-    const undo = this.undoStack.map((rec) => ({
-      ops: rec.ops, before: idOf(rec.before), after: idOf(rec.after),
-    }));
-    const redo = this.redoStack.map((rec) => ({
-      ops: rec.ops, before: idOf(rec.before), after: idOf(rec.after),
-    }));
+    const stackRecord = (rec) => ({
+      rev: rec.rev, before: idOf(rec.before), after: idOf(rec.after),
+    });
+    const undo = this.undoStack.map(stackRecord);
+    const redo = this.redoStack.map(stackRecord);
     const log = this.history.map((h) => {
       const entry = { actions: h?.actions ?? [] };
       if (Array.isArray(h?.order)) entry.order = h.order.slice();
@@ -1927,6 +2003,80 @@ export class Book {
     this.nameMap = names;
   }
 
+  #checkStateInput(input, where) {
+    if (input.startsWith('=')) {
+      let ast;
+      try {
+        ast = parse(input);
+      } catch {
+        throw new BookError('BAD_FILE', `${where}: неразбираемая формула`);
+      }
+      if (formatFormula(ast) !== input) {
+        throw new BookError('BAD_FILE', `${where}: неканоническая формула`);
+      }
+      return;
+    }
+    if (input === '') return;
+    try {
+      parseInput(input);
+    } catch {
+      throw new BookError('BAD_FILE', `${where}: ввод`);
+    }
+  }
+
+  #loadState(sd, i, currentBySheet) {
+    const where = `состояние ${i}`;
+    if (!isPlainObject(sd)) throw new BookError('BAD_FILE', where);
+    const keys = Object.keys(sd).sort();
+    if (keys.length !== 2 || keys[0] !== 'names' || keys[1] !== 'sheets') {
+      throw new BookError('BAD_FILE', `поля ${where}`);
+    }
+    if (!Array.isArray(sd.sheets) || !sd.sheets.length) {
+      throw new BookError('BAD_FILE', `${where}: sheets`);
+    }
+    const seen = new Set();
+    const order = [];
+    const cellsBySheet = new Map();
+    for (const s of sd.sheets) {
+      if (!isPlainObject(s)) throw new BookError('BAD_FILE', `${where}: лист`);
+      for (const k of Object.keys(s)) {
+        if (!['name', 'cells', 'full'].includes(k)) {
+          throw new BookError('BAD_FILE', `${where}: поля листа`);
+        }
+      }
+      if (typeof s.name !== 'string' || !validSheetName(s.name) || seen.has(s.name)) {
+        throw new BookError('BAD_FILE', `${where}: имя листа`);
+      }
+      if (!isPlainObject(s.cells)) throw new BookError('BAD_FILE', `${where}: cells`);
+      if (s.full !== undefined && s.full !== true) {
+        throw new BookError('BAD_FILE', `${where}: full`);
+      }
+      seen.add(s.name);
+      const base = s.full === true ? new Map() : new Map(currentBySheet.get(s.name) ?? new Map());
+      for (const [addr, val] of Object.entries(s.cells)) {
+        let parsedAddr;
+        try {
+          parsedAddr = parseCell(addr);
+          if (cellName(parsedAddr) !== addr) throw new Error('not canonical');
+        } catch {
+          throw new BookError('BAD_FILE', `${where}: адрес ${addr}`);
+        }
+        if (val === null) {
+          if (s.full === true) throw new BookError('BAD_FILE', `${where}: удаление в полном листе`);
+          base.delete(addr);
+          continue;
+        }
+        if (typeof val !== 'string') throw new BookError('BAD_FILE', `${where}: ввод`);
+        this.#checkStateInput(val, `${where}!${addr}`);
+        base.set(addr, val);
+      }
+      order.push(s.name);
+      cellsBySheet.set(s.name, base);
+    }
+    const names = this.#loadNamesData(sd.names, where, seen);
+    return { contentOnly: true, order, cellsBySheet, names };
+  }
+
   #loadV2(data) {
     const topKeys = Object.keys(data).sort();
     const allowed = ['history', 'names', 'rev', 'sheets', 'v'];
@@ -1954,19 +2104,16 @@ export class Book {
           throw new BookError('BAD_FILE', 'лишнее поле history');
         }
       }
+      const currentBySheet = new Map();
+      for (const sh of sheets) {
+        const m = new Map();
+        for (const [addr, cell] of sh.cells) m.set(addr, cell.input);
+        currentBySheet.set(sh.name, m);
+      }
       let statesSnaps = [];
       if (hist.states !== undefined) {
         if (!Array.isArray(hist.states)) throw new BookError('BAD_FILE', 'states не массив');
-        statesSnaps = hist.states.map((sd, i) => {
-          if (!isPlainObject(sd)) throw new BookError('BAD_FILE', 'снапшот');
-          const keys = Object.keys(sd).sort();
-          if (keys.length !== 2 || keys[0] !== 'names' || keys[1] !== 'sheets') {
-            throw new BookError('BAD_FILE', 'поля снапшота');
-          }
-          const ss = this.#loadSheetsData(sd.sheets, `состояние ${i}`);
-          const nn = this.#loadNamesData(sd.names, `состояние ${i}`, new Set(ss.map((s) => s.name)));
-          return { sheets: ss, names: nn };
-        });
+        statesSnaps = hist.states.map((sd, i) => this.#loadState(sd, i, currentBySheet));
       }
       if (hist.log !== undefined) {
         if (!Array.isArray(hist.log)) throw new BookError('BAD_FILE', 'log не массив');
@@ -1989,13 +2136,15 @@ export class Book {
         if (arr === undefined) return [];
         if (!Array.isArray(arr)) throw new BookError('BAD_FILE', 'стек не массив');
         return arr.map((rec) => {
-          if (!isPlainObject(rec) || !Array.isArray(rec.ops)
+          if (!isPlainObject(rec) || !Number.isInteger(rec.rev) || rec.rev < 1
+            || rec.rev > this.rev
+            || !this.history[rec.rev] || !Array.isArray(this.history[rec.rev].actions)
             || !Number.isInteger(rec.before) || !Number.isInteger(rec.after)
             || rec.before < 0 || rec.after < 0
             || rec.before >= statesSnaps.length || rec.after >= statesSnaps.length) {
             throw new BookError('BAD_FILE', 'запись отмены');
           }
-          return { ops: rec.ops, before: statesSnaps[rec.before], after: statesSnaps[rec.after] };
+          return { rev: rec.rev, before: statesSnaps[rec.before], after: statesSnaps[rec.after] };
         });
       };
       this.undoStack = loadStack(hist.undo);

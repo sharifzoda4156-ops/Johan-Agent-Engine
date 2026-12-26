@@ -1358,10 +1358,14 @@ def strict_eq(a, b):
     return a == b
 
 
+def reject_json_constant(name):
+    raise ValueError("not JSON")
+
+
 def run_check(path):
     try:
         with open(path, encoding="utf-8") as f:
-            data = json.load(f)
+            data = json.load(f, parse_constant=reject_json_constant)
         if not isinstance(data, dict):
             raise BadFile()
         if type(data.get("v")) is not int or data.get("v") != 2:
