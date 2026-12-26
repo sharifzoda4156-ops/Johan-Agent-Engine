@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { BookError } from './errors.js';
-import { compareCodePoints, compareCells, isIdentifier, isSheetName, parseCell, cellName, parseRefString } from './address.js';
+import { compareCodePoints, compareCells, isIdentifier, isSheetName, parseCell, cellName, parseRefString, quoteSheet } from './address.js';
 import { parse, renderFormula } from './parser.js';
 import {
   canonicalInput, parseInputValue, typeOf, valueFromStored, valueToJson,
@@ -40,7 +40,7 @@ function encodeRecord(rec) {
 }
 
 export function bookToObject(book) {
-  const sheets = book.sheets.map((sheet) => {
+  const sheets = book.sheetList.map((sheet) => {
     const cells = {};
     for (const [addr, rec] of sheet.cells) {
       cells[addr] = encodeRecord(rec);
@@ -181,7 +181,7 @@ function loadV2(data, book) {
       to: parsed.to ? { col: parsed.to.col, row: parsed.to.row } : null,
     });
   }
-  book.sheets = sheets;
+  book.sheetList = sheets;
   book.nameMap = names;
   book.rev = data.rev;
   book.timeline = [];
@@ -281,7 +281,16 @@ function loadV1(data, book) {
       try {
         parsed = parseRefString(ref, { allowAbs: false, allowRange: true, code: 'BAD_FILE' });
       } catch {
-        bad('неверная ссылка имени');
+        const bang = ref.lastIndexOf('!');
+        if (bang < 1) bad('неверная ссылка имени');
+        const rawSheet = ref.slice(0, bang);
+        const rest = ref.slice(bang + 1);
+        if (rawSheet.startsWith("'") || !isSheetName(rawSheet)) bad('неверная ссылка имени');
+        try {
+          parsed = parseRefString(`${quoteSheet(rawSheet)}!${rest}`, { allowAbs: false, allowRange: true, code: 'BAD_FILE' });
+        } catch {
+          bad('неверная ссылка имени');
+        }
       }
       if (!used.has(parsed.sheet)) {
         names.set(name, null);
@@ -294,7 +303,7 @@ function loadV1(data, book) {
       }
     }
   }
-  book.sheets = sheets;
+  book.sheetList = sheets;
   book.nameMap = names;
   book.rev = 0;
   book.timeline = [];
