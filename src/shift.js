@@ -1,6 +1,5 @@
 // Перестройка ссылок в формулах и адресах при структурных правках.
 import { MAX_COL, MAX_ROW, normalizeRangeEndpoints } from './address.js';
-import { formatNumber } from './decimal.js';
 
 const errorNode = () => ({ type: 'error', code: '#REF!' });
 
@@ -21,18 +20,14 @@ function transformRowInsertRange(r1, r2, at, count) {
     let nr1 = r1 + count;
     let nr2 = r2 + count;
     if (nr1 > MAX_ROW) return { r1, r2, changed: true, force: true, error: true };
-    let force = false;
-    if (nr2 > MAX_ROW) {
-      nr2 = MAX_ROW;
-      force = true;
-    }
-    return { r1: nr1, r2: nr2, changed: true, force, error: false };
+    const clipped = nr2 > MAX_ROW;
+    if (clipped) nr2 = MAX_ROW;
+    return { r1: nr1, r2: nr2, changed: true, force: clipped, error: false };
   }
   // r1 < at <= r2: диапазон растёт
   let nr2 = r2 + count;
-  let force = true;
   if (nr2 > MAX_ROW) nr2 = MAX_ROW;
-  return { r1, r2: nr2, changed: true, force, error: false };
+  return { r1, r2: nr2, changed: true, force: nr2 !== r2, error: false };
 }
 
 function transformRowDeleteSingle(row, at, delEnd, count) {
@@ -49,7 +44,6 @@ function transformRowDeleteRange(r1, r2, at, delEnd, count) {
     const nr1 = r1 - count;
     const nr2 = r2 - count;
     if (nr1 < 1) return { r1, r2, changed: true, force: true, error: false };
-    const force = nr1 < 1 || nr2 < 1;
     return { r1: nr1, r2: nr2, changed: true, force: false, error: false };
   }
   const nr1 = r1 < at ? r1 : at;
@@ -73,17 +67,13 @@ function transformColInsertRange(c1, c2, at, count) {
     let nc1 = c1 + count;
     let nc2 = c2 + count;
     if (nc1 > MAX_COL) return { c1, c2, changed: true, force: true, error: true };
-    let force = false;
-    if (nc2 > MAX_COL) {
-      nc2 = MAX_COL;
-      force = true;
-    }
-    return { c1: nc1, c2: nc2, changed: true, force, error: false };
+    const clipped = nc2 > MAX_COL;
+    if (clipped) nc2 = MAX_COL;
+    return { c1: nc1, c2: nc2, changed: true, force: clipped, error: false };
   }
   let nc2 = c2 + count;
-  const force = true;
   if (nc2 > MAX_COL) nc2 = MAX_COL;
-  return { c1, c2: nc2, changed: true, force, error: false };
+  return { c1, c2: nc2, changed: true, force: nc2 !== c2, error: false };
 }
 
 function transformColDeleteSingle(col, at, delEnd, count) {
@@ -380,10 +370,4 @@ export function transformAddressAction(sheet, from, to, action) {
     };
   }
   return null;
-}
-
-export function transformFormulaTextThroughActions(input, startSheet, startFrom, actions) {
-  if (input === null || input[0] !== '=') return { input, sheet: startSheet, movedFrom: startFrom };
-  // Импортируем parse/render здесь, чтобы не было цикла модулей.
-  return { input, sheet: startSheet };
 }

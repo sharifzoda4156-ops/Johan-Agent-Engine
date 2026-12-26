@@ -10,12 +10,13 @@ export function absBig(x) {
 
 /** Целое деление с округлением половины от нуля. */
 export function divRound(num, den) {
-  if (den <= 0n) throw new Error('divRound: denominator must be positive');
-  const neg = num < 0n;
-  const a = neg ? -num : num;
-  let q = a / den;
-  const r = a % den;
-  if (r * 2n >= den) q += 1n;
+  if (den === 0n) throw new Error('divRound: zero denominator');
+  const neg = (num < 0n) !== (den < 0n);
+  const a = num < 0n ? -num : num;
+  const b = den < 0n ? -den : den;
+  let q = a / b;
+  const r = a % b;
+  if (r * 2n >= b) q += 1n;
   return neg ? -q : q;
 }
 
@@ -82,19 +83,5 @@ export function subNum(a, b) {
 
 export function mulNum(a, b) {
   const r = divRound(a * b, SCALE);
-  return inRange(r) ? r : null;
-}
-
-export function divNum(a, b) {
-  if (b === 0n) return { error: '#DIV/0!' };
-  const r = divRound(a * SCALE, b);
-  return inRange(r) ? { value: r } : { error: '#NUM!' };
-}
-
-export function roundTo(a, digits) {
-  let unit;
-  if (digits >= 0) unit = 10n ** BigInt(SCALE_DIGITS - digits);
-  else unit = 10n ** BigInt(SCALE_DIGITS - digits);
-  const r = divRound(a, unit) * unit;
   return inRange(r) ? r : null;
 }

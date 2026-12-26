@@ -114,8 +114,8 @@ export function parseRefString(s, { allowAbs = false, code = 'VALIDATION', allow
 export function normalizeRangeEndpoints(a, b) {
   const minCol = a.col <= b.col ? a : b;
   const minRow = a.row <= b.row ? a : b;
-  const maxCol = a.col >= b.col ? a : b;
-  const maxRow = a.row >= b.row ? a : b;
+  const maxCol = a.col > b.col ? a : b;
+  const maxRow = a.row > b.row ? a : b;
   return {
     from: { col: minCol.col, row: minRow.row, colAbs: minCol.colAbs, rowAbs: minRow.rowAbs },
     to: { col: maxCol.col, row: maxRow.row, colAbs: maxCol.colAbs, rowAbs: maxRow.rowAbs },

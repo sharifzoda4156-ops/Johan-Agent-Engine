@@ -1,5 +1,5 @@
 // Значения ячейки: BigInt (число, масштаб 10^12), строка, boolean, null (пусто) или CellError.
-import { formatNumber, parseDecimal, parseFormulaNumber, inRange } from './decimal.js';
+import { formatNumber, parseDecimal, inRange } from './decimal.js';
 import { compareCodePoints } from './address.js';
 
 export class CellError {
@@ -149,10 +149,4 @@ export function valueFromStored(type, value, code = 'BAD_FILE') {
     return new CellError(value);
   }
   bad();
-}
-
-export function parseFormulaNumberValue(text) {
-  const n = parseFormulaNumber(text);
-  if (n === null || !inRange(n)) return null;
-  return n;
 }

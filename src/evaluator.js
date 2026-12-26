@@ -1,7 +1,7 @@
 import { divRound, mulNum, addNum, subNum, inRange } from './decimal.js';
 import { FUNCTIONS } from './functions.js';
 import { Fail, CellError, isError, toNumber, toText, compareValues } from './values.js';
-import { cellName, normalizeRangeEndpoints } from './address.js';
+import { cellName } from './address.js';
 
 function unwrapParen(node) {
   while (node.type === 'paren') node = node.inner;
@@ -206,4 +206,3 @@ export class Evaluator {
   }
 }
 
-export { normalizeRangeEndpoints };

@@ -1,5 +1,5 @@
 // Функции формул. Ошибки выражений — исключения Fail; диапазоны — RangeSource.
-import { divRound, LIMIT, SCALE, absBig, inRange } from './decimal.js';
+import { divRound, SCALE, absBig, inRange } from './decimal.js';
 import { compareValues, toCondition, toNumber, toText, Fail, isError } from './values.js';
 
 const numFromInt = (n) => BigInt(n) * SCALE;
@@ -131,18 +131,18 @@ export const FUNCTIONS = {
   COUNT(ctx, args, sheet) {
     let count = 0;
     for (const arg of args) {
-      if (ctx.isRangeArg(arg)) {
-        const r = ctx.range(arg, sheet);
-        ctx.forEachInRange(r, (v) => {
-          if (typeof v === 'bigint') count++;
-        });
-      } else {
-        try {
+      try {
+        if (ctx.isRangeArg(arg)) {
+          const r = ctx.range(arg, sheet);
+          ctx.forEachInRange(r, (v) => {
+            if (typeof v === 'bigint') count++;
+          });
+        } else {
           const v = ctx.eval(arg, sheet);
           if (typeof v === 'bigint') count++;
-        } catch (e) {
-          if (!(e instanceof Fail)) throw e;
         }
+      } catch (e) {
+        if (!(e instanceof Fail)) throw e;
       }
     }
     return numFromInt(count);
@@ -326,4 +326,3 @@ function andOr(ctx, args, sheet, isAnd) {
   return result;
 }
 
-export { LIMIT };

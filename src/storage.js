@@ -3,15 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { BookError } from './errors.js';
-import { compareCodePoints, compareCells, isIdentifier, isSheetName, parseCell, cellName, parseRefString, quoteSheet } from './address.js';
+import { compareCodePoints, isIdentifier, isSheetName, parseCell, cellName, parseRefString, quoteSheet } from './address.js';
 import { parse, renderFormula } from './parser.js';
-import {
-  canonicalInput, parseInputValue, typeOf, valueFromStored, valueToJson,
-  CellError, isError,
-} from './values.js';
+import { canonicalInput, typeOf, valueFromStored, valueToJson } from './values.js';
 import { parseDecimal, inRange } from './decimal.js';
 
-const ERROR_CODES = new Set(['#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#CYCLE!']);
 
 function bad(msg) {
   throw new BookError('BAD_FILE', msg);

@@ -11,7 +11,6 @@ MAX_ROW = 100000
 MAX_COL = 702
 MAX_FORMULA_LENGTH = 8192
 MAX_DEPTH = 64
-ERROR_CODES = {"#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#CYCLE!"}
 
 
 class BadFile(Exception):
@@ -194,14 +193,6 @@ def to_condition(v):
     if type(v) is int:
         return v != 0
     raise Fail("#VALUE!")
-
-
-def type_rank(v):
-    if type(v) is int:
-        return 0
-    if isinstance(v, str):
-        return 1
-    return 2
 
 
 def compare_values(a, b):
@@ -1148,12 +1139,6 @@ class Workbook:
         self.mismatches = []
         self.cell_count = 0
         self.formula_count = 0
-
-
-def parse_sheet_ref(text):
-    if not isinstance(text, str):
-        raise BadFile("bad ref")
-    return parse_name_ref(text)
 
 
 def load_workbook(path):

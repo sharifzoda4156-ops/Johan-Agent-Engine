@@ -1,24 +1,44 @@
 # gridbook
 
-Электронная таблица без окна: книга с листами и формулами, библиотека на Node.js, команда для терминала и сверка на Python.
+Электронная таблица без окна: книга с листами и формулами, библиотека на Node.js, команда для терминала и независимая сверка на Python.
 
 ```
 node src/cli.js budget.json set 'Sheet1!A1' 100
 node src/cli.js budget.json set 'Sheet1!A2' '=A1*1.2'
 node src/cli.js budget.json show
+node src/cli.js budget.json undo
+node src/cli.js budget.json redo
 npm test                                   # тесты Node.js и Python
-cd python && python3 -m gridcheck ФАЙЛ     # сверка файла
+cd python && python3 -m gridcheck ФАЙЛ     # сверка файла версии 2
 ```
+
+## Возможности
+
+- Точные десятичные числа: 12 знаков после запятой, половина округляется от нуля, предел `|x| < 10^18`.
+- Ввод чисел, логических значений, текста (апостроф `'` в начале) и формул; формулы канонизируются.
+- Функции из `docs/functions.md` и новые `SUMIF`, `MATCH`, `INDEX`; циклы дают `#CYCLE!`,
+  пересчитываются только нужные формулы, длинные цепочки и разреженные диапазоны не зависят от площади.
+- Операции `set`, `insertRows/deleteRows`, `insertCols/deleteCols`, `copy`, `move`, `addSheet`,
+  `renameSheet`, `removeSheet`, `defineName`, `removeName`; ссылки, имена и диапазоны перестраиваются.
+- Полная отмена и повтор, пачки операций применяются целиком или никак.
+- Правки с устаревшей ревизией (`base`) проводятся через историю, конфликты дают `CONFLICT`/`STALE_BASE`.
+- Файл версии 2 (канонический JSON с историей), атомарное сохранение и перенос файлов версии 1.
+- Независимая сверка `python/gridcheck` читает версию 2, сама разбирает и считает формулы и печатает
+  канонический JSON с найденными несоответствиями.
+
+## Модули
 
 | Модуль | Что делает |
 |---|---|
-| `src/book.js` | книга: чтение, правки, отмена |
-| `src/address.js` | адреса ячеек |
-| `src/lexer.js`, `src/parser.js` | разбор формул |
-| `src/evaluator.js`, `src/functions.js`, `src/values.js` | вычисление |
-| `src/shift.js` | поправка формул при вставке строк и переименовании листа |
-| `src/storage.js` | файл книги, формат в `docs/format.md` |
-| `src/csv.js`, `src/render.js`, `src/cli.js` | выгрузка, показ, команда |
-| `python/gridcheck/` | сверка |
+| `src/book.js` | книга: операции, транзакции, перестройка ссылок, пересчёт, отмена/повтор, история |
+| `src/decimal.js`, `src/values.js` | точные десятичные числа и значения ячеек |
+| `src/address.js` | адреса, диапазоны, имена листов и идентификаторы |
+| `src/lexer.js`, `src/parser.js` | разбор и каноническая запись формул |
+| `src/evaluator.js`, `src/functions.js` | вычисление формул и функций |
+| `src/shift.js` | перестройка ссылок формул и адресов |
+| `src/storage.js` | файл версии 2 и чтение версии 1, формат в `docs/format.md` |
+| `src/csv.js`, `src/render.js`, `src/cli.js` | выгрузка CSV, показ, команда |
+| `python/gridcheck/` | независимая сверка файла версии 2 |
 
-Правила формул: `docs/functions.md`. Пример книги: `examples/budget.json`.
+Правила значений и функций: `docs/functions.md`. Формат файла: `docs/format.md`. План работы: `docs/PLAN.md`.
+Пример старой книги: `examples/budget.json`.

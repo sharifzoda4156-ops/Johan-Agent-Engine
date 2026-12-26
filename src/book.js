@@ -1,18 +1,16 @@
 import {
   MAX_ROW, MAX_COL, cellName, colName, colNumber, compareCells, compareCodePoints,
-  formatCoord, isIdentifier, isSheetName, parseAddress, parseCell, parseRefString, quoteSheet,
-  normalizeRangeEndpoints,
+  isIdentifier, isSheetName, parseCell, parseRefString, quoteSheet,
 } from './address.js';
 import { BookError } from './errors.js';
 import { Evaluator } from './evaluator.js';
-import { parse, renderAst, renderFormula } from './parser.js';
+import { parse, renderFormula } from './parser.js';
 import { rewriteAst, rewriteCopyAst, transformAddressAction } from './shift.js';
 import { readBookFile, writeBookFile } from './storage.js';
 import {
   CellError, NUMBER_RE, canonicalInput, isError, parseInputValue, sameValue, toText,
   typeOf, valueFromStored, valueToJson,
 } from './values.js';
-import { mulNum, parseDecimal, inRange } from './decimal.js';
 
 const STRUCTURAL_FOR_STALE = new Set([
   'insertRows', 'deleteRows', 'insertCols', 'deleteCols', 'move',
@@ -829,7 +827,6 @@ export class Book {
       valueEvents: new Map(), // key sheetId:row:col -> { sheetId, row, col, oldValue }
     };
     this.tx = tx;
-    const oldSheets = [...this.sheetList];
     const oldUndoLen = this.undoStack.length;
     try {
       const actions = [];
@@ -1035,23 +1032,6 @@ export class Book {
         if (rec.kind !== 'formula') continue;
         if (astIntersectsRect(rec.ast, sheet.name, targetSheetName, rect, this.nameMap)) {
           this.tx.forcedIds.add(rec.id);
-        }
-      }
-    }
-  }
-
-  #rewriteAllFormulas(action, { skipSheetId = null, rewriteSheetFor = null } = {}) {
-    for (const sheet of this.sheetList) {
-      if (sheet.id === skipSheetId) continue;
-      for (const [addr, rec] of [...sheet.cells]) {
-        if (rec.kind !== 'formula') continue;
-        const beforeSheet = rewriteSheetFor?.(sheet, addr, rec)?.before ?? sheet.name;
-        const afterSheet = rewriteSheetFor?.(sheet, addr, rec)?.after ?? sheet.name;
-        const res = rewriteAst(rec.ast, beforeSheet, action, { formulaSheetAfter: afterSheet });
-        if (res.force) this.tx.forcedIds.add(rec.id);
-        if (res.changed) {
-          const newRec = { ...rec, ast: res.ast, text: renderFormula(res.ast) };
-          this.#setCellRaw(sheet, addr, newRec);
         }
       }
     }
@@ -1742,7 +1722,6 @@ export class Book {
       valueEvents: new Map(),
     };
     this.tx = tx;
-    const prevTx = tx; // set active for setCellRaw; patch null touchCell no-op
     try {
       // Семена из координат до отменяемой правки
       for (const [sheetName, addr] of entry.seed) {
