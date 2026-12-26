@@ -313,6 +313,8 @@ class GridcheckV2Test(unittest.TestCase):
                 ("bignum", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {"A1": cell("1", "number", "1000000000000000000")})], "names": {}, "history": {}}),
                 ("emptyinput", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {"A1": cell("", "number", "1")})], "names": {}, "history": {}}),
                 ("badname", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {})], "names": {"A1": "Sheet1!$A$1"}, "history": {}}),
+                ("noncanonname", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {})], "names": {"X": "Sheet1!A1"}, "history": {}}),
+                ("missingsheetname", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {})], "names": {"X": "Нет!$A$1"}, "history": {}}),
             ]
             for name, doc in cases:
                 path = os.path.join(d, name + ".json")
@@ -325,6 +327,23 @@ class GridcheckV2Test(unittest.TestCase):
             write_doc(no_hist, {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {"A1": cell("1", "number", "1")})], "names": {}})
             res = run_cli(no_hist)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+            incomplete = os.path.join(d, "incomplete.json")
+            write_doc(incomplete, {
+                "v": 2, "rev": 1, "sheets": [sheet("Sheet1", {})], "names": {}, "history": {},
+            })
+            res = run_cli(incomplete)
+            self.assertEqual(res.returncode, 2, res.stdout)
+            self.assertEqual(res.stdout, '{"error":"BAD_FILE"}\n')
+
+            short_log = os.path.join(d, "shortlog.json")
+            write_doc(short_log, {
+                "v": 2, "rev": 2, "sheets": [sheet("Sheet1", {})], "names": {},
+                "history": {"log": [{"actions": []}, {"actions": [{"op": "noop"}]}]},
+            })
+            res = run_cli(short_log)
+            self.assertEqual(res.returncode, 2, res.stdout)
+            self.assertEqual(res.stdout, '{"error":"BAD_FILE"}\n')
 
     def test_long_formulas_and_deep_nesting(self):
         with tempfile.TemporaryDirectory() as d:

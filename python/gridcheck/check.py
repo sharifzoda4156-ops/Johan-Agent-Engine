@@ -366,6 +366,31 @@ def parse_cell(addr, allow_dollar=False):
     return row, col
 
 
+def format_sheet_name(name):
+    if is_identifier(name):
+        return name
+    return "'" + name.replace("'", "''") + "'"
+
+
+def format_name_ref(sheet, r1, c1, r2, c2, is_range):
+    head = format_sheet_name(sheet) + "!"
+    if not is_range or (r1 == r2 and c1 == c2):
+        return head + "$" + col_name(c1) + "$" + str(r1)
+    return head + "$" + col_name(c1) + "$" + str(r1) + ":$" + col_name(c2) + "$" + str(r2)
+
+
+def parse_canonical_name_ref(s):
+    d = parse_ref_string(s)
+    if d[0] == "ref_error":
+        if s != "#REF!":
+            raise BadFile()
+        return d
+    _, sheet, r1, c1, r2, c2, is_range = d
+    if format_name_ref(sheet, r1, c1, r2, c2, is_range) != s:
+        raise BadFile()
+    return d
+
+
 def parse_ref_string(s):
     if s == "#REF!":
         return ("ref_error",)
@@ -1400,7 +1425,9 @@ def validate_history_history(hist):
                     raise BadFile()
                 if not isinstance(ref, str):
                     raise BadFile()
-                parse_ref_string(ref)
+                d = parse_canonical_name_ref(ref)
+                if d[0] != "ref_error" and d[1] not in seen:
+                    raise BadFile()
     for stack in ("undo", "redo"):
         if stack not in hist:
             continue
@@ -1429,9 +1456,9 @@ def build_names(data, sheets):
             raise BadFile()
         if not isinstance(ref, str):
             raise BadFile()
-        d = parse_ref_string(ref)
+        d = parse_canonical_name_ref(ref)
         if d[0] != "ref_error" and d[1] not in sheets:
-            d = ("ref_error",)
+            raise BadFile()
         names[name] = d
     return names
 
@@ -1461,6 +1488,17 @@ def run_check(path):
             raise BadFile()
         if "history" in data:
             validate_history_history(data["history"])
+        if rev > 0:
+            if "history" not in data or not isinstance(data["history"], dict):
+                raise BadFile()
+            hist = data["history"]
+            log = hist.get("log")
+            if not isinstance(log, list) or len(log) < rev + 1:
+                raise BadFile()
+            for r in range(1, rev + 1):
+                entry = log[r]
+                if not isinstance(entry, dict) or not isinstance(entry.get("actions"), list) or not entry["actions"]:
+                    raise BadFile()
         sheets, order = build_sheets(data)
         names = build_names(data, sheets)
         evaluate_book(sheets, names)

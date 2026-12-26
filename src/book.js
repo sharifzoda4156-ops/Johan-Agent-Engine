@@ -1850,8 +1850,12 @@ export class Book {
       if (raw.input.startsWith('=')) {
         if (raw.type === 'empty') throw new BookError('BAD_FILE', `${where}: формула пуста`);
         const ast = parse(raw.input);
+        const canonical = formatFormula(ast);
+        if (canonical !== raw.input) {
+          throw new BookError('BAD_FILE', `${where}: формула не в каноническом виде`);
+        }
         const cycle = isError(value) && value.code === '#CYCLE!';
-        cells.set(addr, new Cell(formatFormula(ast), ast, value, cycle));
+        cells.set(addr, new Cell(canonical, ast, value, cycle));
       } else {
         if (raw.type === 'empty' && raw.input !== '') {
           throw new BookError('BAD_FILE', `${where}: пустая ячейка с вводом`);
@@ -1907,7 +1911,11 @@ export class Book {
       } catch {
         throw new BookError('BAD_FILE', `${where}: неверная ссылка имени`);
       }
-      if (!def.refError && !sheetSet.has(def.sheet)) def = { refError: true };
+      if (!def.refError) {
+        if (!sheetSet.has(def.sheet)) throw new BookError('BAD_FILE', `${where}: лист имени ${name} отсутствует`);
+        const canonical = formatNameRef(def.sheet, def.from, def.to, def.isRange);
+        if (canonical !== ref) throw new BookError('BAD_FILE', `${where}: неканоническая ссылка имени ${name}`);
+      }
       out.set(name, def);
     }
     return out;
@@ -1937,6 +1945,7 @@ export class Book {
     this.undoStack = [];
     this.redoStack = [];
     this.history = Array.from({ length: this.rev + 1 }, () => ({ actions: [] }));
+    const hasHistory = Object.prototype.hasOwnProperty.call(data, 'history');
     const hist = data.history;
     if (hist !== undefined) {
       if (!isPlainObject(hist)) throw new BookError('BAD_FILE', 'history не объект');
@@ -1992,9 +2001,21 @@ export class Book {
       this.undoStack = loadStack(hist.undo);
       this.redoStack = loadStack(hist.redo);
     }
+    if (this.rev > 0) {
+      if (!hasHistory || !isPlainObject(hist)
+        || !Array.isArray(hist.log) || hist.log.length < this.rev + 1) {
+        throw new BookError('BAD_FILE', 'неполная история книги');
+      }
+      for (let r = 1; r <= this.rev; r++) {
+        const entry = this.history[r];
+        if (!entry || !Array.isArray(entry.actions) || entry.actions.length === 0) {
+          throw new BookError('BAD_FILE', 'неполная история ревизии');
+        }
+      }
+    }
     this.preserveHistory = true;
-    this.historyPresent = Object.prototype.hasOwnProperty.call(data, 'history');
-    this.loadedHistoryRaw = this.historyPresent ? hist : undefined;
+    this.historyPresent = hasHistory;
+    this.loadedHistoryRaw = hasHistory ? hist : undefined;
   }
 
   #loadV1(data) {

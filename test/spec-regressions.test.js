@@ -255,3 +255,60 @@ test('версия 2: сохранение тех же байтов для histo
   });
   assert.throws(() => openBook(bad), (e) => e.code === 'BAD_FILE');
 });
+
+test('версия 2: неканоническая формула и неполная история при rev > 0 отклоняются как BAD_FILE', () => {
+  const dir = tmpDir();
+  const nonCanonical = path.join(dir, 'noncanonical.json');
+  writeV2(nonCanonical, {
+    rev: 0,
+    names: {},
+    history: {},
+    sheets: [{ name: 'Sheet1', cells: { A1: cell('=1 + 1', 'number', '2') } }],
+  });
+  assert.throws(() => openBook(nonCanonical), (e) => e.code === 'BAD_FILE');
+
+  const noLog = path.join(dir, 'nolog.json');
+  writeV2(noLog, {
+    rev: 1,
+    names: {},
+    history: {},
+    sheets: [{ name: 'Sheet1', cells: {} }],
+  });
+  assert.throws(() => openBook(noLog), (e) => e.code === 'BAD_FILE');
+
+  const shortLog = path.join(dir, 'shortlog.json');
+  writeV2(shortLog, {
+    rev: 2,
+    names: {},
+    history: { log: [{ actions: [] }, { actions: [{ op: 'noop' }] }] },
+    sheets: [{ name: 'Sheet1', cells: {} }],
+  });
+  assert.throws(() => openBook(shortLog), (e) => e.code === 'BAD_FILE');
+
+  const emptyAction = path.join(dir, 'emptyaction.json');
+  writeV2(emptyAction, {
+    rev: 1,
+    names: {},
+    history: { log: [{ actions: [] }, { actions: [] }] },
+    sheets: [{ name: 'Sheet1', cells: {} }],
+  });
+  assert.throws(() => openBook(emptyAction), (e) => e.code === 'BAD_FILE');
+
+  const nonCanonicalName = path.join(dir, 'name.json');
+  writeV2(nonCanonicalName, {
+    rev: 0,
+    names: { X: 'Sheet1!A1' },
+    history: {},
+    sheets: [{ name: 'Sheet1', cells: {} }],
+  });
+  assert.throws(() => openBook(nonCanonicalName), (e) => e.code === 'BAD_FILE');
+
+  const missingSheetName = path.join(dir, 'missingname.json');
+  writeV2(missingSheetName, {
+    rev: 0,
+    names: { X: 'Нет!$A$1' },
+    history: {},
+    sheets: [{ name: 'Sheet1', cells: {} }],
+  });
+  assert.throws(() => openBook(missingSheetName), (e) => e.code === 'BAD_FILE');
+});
