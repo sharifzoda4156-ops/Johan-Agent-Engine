@@ -39,10 +39,10 @@ test('ввод: числа, логика, текст и апостроф', () =>
     set('Sheet1!A6', "'"),
     set('Sheet1!A7', '1.1234567890125'),
   ]);
-  assert.deepEqual(book.get('Sheet1!A1'), { input: '7.5', type: 'number', value: '7.5' });
+  assert.deepEqual(book.get('Sheet1!A1'), { input: '+007.50', type: 'number', value: '7.5' });
   assert.deepEqual(book.get('Sheet1!A2'), { input: ' 5', type: 'text', value: ' 5' });
   assert.deepEqual(book.get('Sheet1!A3'), { input: '1e3', type: 'text', value: '1e3' });
-  assert.deepEqual(book.get('Sheet1!A4'), { input: 'TRUE', type: 'bool', value: true });
+  assert.deepEqual(book.get('Sheet1!A4'), { input: 'true', type: 'bool', value: true });
   assert.deepEqual(book.get('Sheet1!A5'), { input: "'=1+1", type: 'text', value: '=1+1' });
   assert.deepEqual(book.get('Sheet1!A6'), { input: "'", type: 'text', value: '' });
   assert.equal(book.display('Sheet1!A7'), '1.123456789013');

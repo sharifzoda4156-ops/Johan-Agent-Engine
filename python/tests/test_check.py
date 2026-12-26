@@ -7,6 +7,10 @@ import unittest
 
 from gridcheck.check import check
 
+
+def check_dict(path):
+    return json.loads(check(path))
+
 PY_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 
@@ -54,7 +58,7 @@ class CheckTest(unittest.TestCase):
             "A3": cell("=SUM(A1:A2)", "number", "4"),
         })
         path = self.write(data)
-        self.assertEqual(check(path), {"cells": 3, "formulas": 2, "ok": True})
+        self.assertEqual(check_dict(path), {"cells": 3, "formulas": 2, "ok": True})
         r = self.run_cli(path)
         self.assertEqual(r.returncode, 0)
         self.assertEqual(r.stdout, '{"cells":3,"formulas":2,"ok":true}\n')
@@ -92,7 +96,7 @@ class CheckTest(unittest.TestCase):
             "A2": cell("=A1+2", "number", "3"),
         })
         path = self.write(data)
-        out = check(path)
+        out = check_dict(path)
         self.assertFalse(out["ok"])
         self.assertEqual(len(out["mismatches"]), 1)
         self.assertEqual(out["mismatches"][0]["at"], "A1")
@@ -114,17 +118,17 @@ class CheckTest(unittest.TestCase):
                 {"name": "Second", "cells": {"A1": cell("=1+1", "number", "9")}},
             ],
         }
-        out = check(self.write(data))
+        out = check_dict(self.write(data))
         self.assertEqual(
             [(m["sheet"], m["at"]) for m in out["mismatches"]],
             [("First", "B1"), ("First", "A2"), ("First", "A10"), ("Second", "A1")],
         )
 
     def test_bad_file(self):
-        self.assertEqual(check(os.path.join(tempfile.mkdtemp(), "missing.json")), {"error": "BAD_FILE"})
-        self.assertEqual(check(self.write("{not json")), {"error": "BAD_FILE"})
-        self.assertEqual(check(self.write({"version": 1, "sheets": []})), {"error": "BAD_FILE"})
-        self.assertEqual(check(self.write({"v": 1, "sheets": []})), {"error": "BAD_FILE"})
+        self.assertEqual(check_dict(os.path.join(tempfile.mkdtemp(), "missing.json")), {"error": "BAD_FILE"})
+        self.assertEqual(check_dict(self.write("{not json")), {"error": "BAD_FILE"})
+        self.assertEqual(check_dict(self.write({"version": 1, "sheets": []})), {"error": "BAD_FILE"})
+        self.assertEqual(check_dict(self.write({"v": 1, "sheets": []})), {"error": "BAD_FILE"})
         bad_formula = book({"A1": cell("=1+", "error", "#VALUE!")})
         r = self.run_cli(self.write(bad_formula))
         self.assertEqual(r.returncode, 2)

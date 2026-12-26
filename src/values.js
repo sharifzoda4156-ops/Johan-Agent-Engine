@@ -1,6 +1,7 @@
 // Значения ячейки: BigInt (число, масштаб 10^12), строка, boolean, null (пусто) или CellError.
 import { formatNumber, parseDecimal, inRange } from './decimal.js';
 import { compareCodePoints } from './address.js';
+import { BookError } from './errors.js';
 
 export class CellError {
   constructor(code) {
@@ -75,10 +76,7 @@ export function parseInputValue(input, { code = 'VALIDATION' } = {}) {
   if (NUMBER_RE.test(input)) {
     const n = parseDecimal(input);
     if (n === null || !inRange(n)) {
-      const e = new Error('число вне предела');
-      e.code = code;
-      e.isBookError = true;
-      throw e;
+      throw new BookError(code, 'число вне предела');
     }
     return { type: 'number', value: n };
   }
@@ -121,10 +119,7 @@ export function valueToJson(v) {
 
 export function valueFromStored(type, value, code = 'BAD_FILE') {
   const bad = () => {
-    const e = new Error('неверное значение ячейки');
-    e.code = code;
-    e.isBookError = true;
-    throw e;
+    throw new BookError(code, 'неверное значение ячейки');
   };
   if (type === 'empty') {
     if (value !== null) bad();

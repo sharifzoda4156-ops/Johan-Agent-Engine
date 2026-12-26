@@ -94,7 +94,6 @@ export function parseRefString(s, { allowAbs = false, code = 'VALIDATION', allow
     sheet = decodeSheetText(rawSheet);
   } else {
     sheet = rawSheet;
-    if (!isIdentifier(sheet)) throw new BookError(code, `имя листа нужно писать в апострофах: ${rawSheet}`);
   }
   if (!isSheetName(sheet)) throw new BookError(code, `неверное имя листа: ${sheet}`);
   const rest = s.slice(i + 1);

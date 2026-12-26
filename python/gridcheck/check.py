@@ -1378,7 +1378,7 @@ def compare_workbook(wb, data):
     return mismatches
 
 
-def check(path):
+def check_result(path):
     try:
         wb, data = load_workbook(path)
         evaluate_workbook(wb)
@@ -1398,8 +1398,12 @@ def canonical_json(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
+def check(path):
+    return canonical_json(check_result(path))
+
+
 def run(path):
-    result = check(path)
+    result = check_result(path)
     sys.stdout.write(canonical_json(result) + "\n")
     if "error" in result:
         return 2

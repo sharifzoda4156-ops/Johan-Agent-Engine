@@ -8,7 +8,7 @@ import { parse, renderFormula } from './parser.js';
 import { rewriteAst, rewriteCopyAst, transformAddressAction } from './shift.js';
 import { readBookFile, writeBookFile } from './storage.js';
 import {
-  CellError, NUMBER_RE, canonicalInput, isError, parseInputValue, sameValue, toText,
+  CellError, NUMBER_RE, isError, parseInputValue, sameValue, toText,
   typeOf, valueFromStored, valueToJson,
 } from './values.js';
 
@@ -220,8 +220,7 @@ function validateOpShape(op) {
         const ast = parse(input);
         input = renderFormula(ast);
       } else {
-        const parsed = parseInputValue(input, { code: 'VALIDATION' });
-        input = canonicalInput(parsed.type, parsed.value);
+        parseInputValue(input, { code: 'VALIDATION' });
       }
       return { op: 'set', at, input };
     }
@@ -988,8 +987,7 @@ export class Book {
     }
     // значение
     const parsed = parseInputValue(input, { code: 'VALIDATION' });
-    const canonical = canonicalInput(parsed.type, parsed.value);
-    const newRec = { kind: 'value', value: parsed.value, input: canonical };
+    const newRec = { kind: 'value', value: parsed.value, input };
     if (oldRec && oldRec.kind === 'formula') this.tx.affectedIds.add(oldRec.id);
     this.#setCellRaw(sheet, addr, newRec);
     this.#recordValueEvent(sheet.id, coord.row, coord.col, oldValue);
@@ -2044,10 +2042,7 @@ export class Book {
         const ast = parse(recData.text);
         return { kind: 'formula', id: recData.id, text: recData.text, ast, value: val, cycle: !!recData.cycle };
       }
-      const err = new Error('неверный формат истории');
-      err.code = 'BAD_FILE';
-      err.isBookError = true;
-      throw err;
+      throw new BookError('BAD_FILE', 'неверный формат истории');
     };
     const decodePatch = (p) => {
       const cells = new Map();
