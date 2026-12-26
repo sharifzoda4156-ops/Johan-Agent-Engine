@@ -5,10 +5,8 @@ import {
   MAX_COL,
   MAX_ROW,
   parseAddress,
-  parseCellPart,
-  parseQualifiedRef,
 } from './address.js';
-import { compareCodePoints, parseJsonNumber } from './decimal.js';
+import { compareCodePoints } from './decimal.js';
 import { BookError } from './errors.js';
 import { CalcEngine } from './evaluator.js';
 import { batchForwardTransforms, batchInverseTransforms, rebaseOps } from './history.js';
@@ -16,12 +14,10 @@ import { normalizeOp, STRUCTURAL_OPS, toPublicOp } from './ops.js';
 import { extractDeps, formatFormula, parse } from './parser.js';
 import { rewriteAst, rewriteNameRef } from './rewrite.js';
 import { Sheet } from './sheet.js';
-import { readFile, writeFile } from './storage.js';
+import { readBookFile, writeFileV2 } from './storage.js';
 import {
   displayValue,
   EMPTY,
-  encodeTextInput,
-  numVal,
   parseLiteralInput,
   toPublicValue,
   valuesEqual,
@@ -994,16 +990,27 @@ export class Book {
     const sheets = this._sheets.map((s) => {
       const cells = {};
       for (const cell of s.iterAll()) {
-        if (cell.ast) cells[cell.addr] = cell.input;
-        else if (cell.val.type === 'number') cells[cell.addr] = Number(toPublicValue(cell.val));
-        else if (cell.val.type === 'bool') cells[cell.addr] = cell.val.value;
-        else cells[cell.addr] = cell.val.value;
+        cells[cell.addr] = {
+          input: cell.input,
+          type: cell.val.type,
+          value: toPublicValue(cell.val),
+        };
       }
       return { name: s.name, cells };
     });
     const names = {};
-    for (const [k, v] of this._names) names[k] = v.replaceAll('$', '');
-    writeFile(file, { sheets, names });
+    for (const [k, v] of this._names) names[k] = v;
+    writeFileV2(file, {
+      v: 2,
+      rev: this.rev,
+      sheets,
+      names,
+      history: {
+        log: this._revLog,
+        undo: this._undoStack,
+        redo: this._redoStack,
+      },
+    });
   }
 }
 
@@ -1012,37 +1019,45 @@ export function createBook(opts) {
 }
 
 export function openBook(file, opts) {
-  const data = readFile(file);
+  const loaded = readBookFile(file);
   const book = new Book(opts);
   book._sheets = [];
   book._sheetMap.clear();
-  for (const sh of data.sheets) {
+  book.rev = loaded.rev;
+  book._revLog = loaded.history.log;
+  book._undoStack = loaded.history.undo;
+  book._redoStack = loaded.history.redo;
+
+  for (const sh of loaded.sheets) {
     const s = new Sheet(sh.name);
-    for (const [addr, raw] of Object.entries(sh.cells)) {
-      const { r, c } = parseCellPart(addr, { allowDollar: false, errorCode: 'BAD_FILE' });
-      let input;
-      if (typeof raw === 'number') {
-        const d = parseJsonNumber(raw);
-        if (!d.ok) throw new BookError('BAD_FILE', 'число вне предела');
-        input = toPublicValue(numVal(d.value));
-      } else if (typeof raw === 'boolean') {
-        input = raw ? 'TRUE' : 'FALSE';
-      } else if (typeof raw === 'string') {
-        if (raw[0] === '=') input = raw;
-        else input = encodeTextInput(raw);
-      } else {
-        throw new BookError('BAD_FILE', 'неверное значение ячейки');
-      }
-      s.setCell(createCell(s, r, c, input));
+    for (const c of sh.cells) {
+      const addr = cellName({ row: c.r, col: c.c });
+      const key = cellKey(c.r, c.c);
+      s.setCell({
+        sheet: s,
+        r: c.r,
+        c: c.c,
+        key,
+        addr,
+        input: c.input,
+        ast: c.ast,
+        deps: c.ast ? extractDeps(c.ast, s.name) : null,
+        val: c.val ?? EMPTY,
+        inCycle: false,
+        _indexedDeps: null,
+      });
     }
     book._sheets.push(s);
     book._sheetMap.set(sh.name, s);
   }
-  for (const [name, ref] of Object.entries(data.names ?? {})) {
-    const parsed = parseQualifiedRef(ref, { allowRange: true, allowDollar: true });
-    book._names.set(name, formatRef(parsed, { forceDollar: true }));
-  }
+
+  book._names = loaded.names;
   book._engine.rebuildIndex();
-  book._engine.recalculateAll();
+  if (loaded.version === 2) {
+    // Версия 2 не вычисляет формулы при открытии: значения берутся из файла, циклы помечаются статически
+    book._engine.markCyclesOnly();
+  } else {
+    book._engine.recalculateAll();
+  }
   return book;
 }
