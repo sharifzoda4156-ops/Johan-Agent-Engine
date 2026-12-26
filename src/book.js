@@ -11,7 +11,8 @@ import {
 import { compareCodePoints, parseJsonNumber } from './decimal.js';
 import { BookError } from './errors.js';
 import { CalcEngine } from './evaluator.js';
-import { normalizeOp, toPublicOp } from './ops.js';
+import { batchForwardTransforms, batchInverseTransforms, rebaseOps } from './history.js';
+import { normalizeOp, STRUCTURAL_OPS, toPublicOp } from './ops.js';
 import { extractDeps, formatFormula, parse } from './parser.js';
 import { rewriteAst, rewriteNameRef } from './rewrite.js';
 import { Sheet } from './sheet.js';
@@ -70,7 +71,7 @@ function refRect(ref) {
 }
 
 /**
- * Книга электронной таблицы (разделы 1 и 4).
+ * Книга электронной таблицы (разделы 1, 4, 5, 6).
  */
 export class Book {
   constructor(options = {}) {
@@ -83,6 +84,7 @@ export class Book {
     this._names = new Map();
     this._onEvaluate = typeof onEvaluate === 'function' ? onEvaluate : null;
     this.rev = 0;
+    this._revLog = [];
     this._undoStack = [];
     this._redoStack = [];
     this._engine = new CalcEngine({
@@ -146,13 +148,25 @@ export class Book {
     if (options !== undefined && (typeof options !== 'object' || options === null)) {
       throw new BookError('VALIDATION', 'options должен быть объектом');
     }
+
+    const base = options?.base === undefined ? this.rev : options.base;
+    if (typeof base !== 'number' || !Number.isInteger(base) || base < 0 || base > this.rev) {
+      throw new BookError('BAD_BASE', `неверная базовая ревизия: ${base}`);
+    }
+
     const rawList = Array.isArray(opsOrOp) ? opsOrOp : [opsOrOp];
     if (rawList.length === 0) {
       throw new BookError('VALIDATION', 'пустая пачка операций');
     }
 
-    // Валидируем форму всех операций до начала изменений
-    const normOps = rawList.map((raw) => normalizeOp(raw));
+    let normOps = rawList.map((raw) => normalizeOp(raw));
+
+    if (base < this.rev) {
+      if (normOps.length > 1 && normOps.some((o) => STRUCTURAL_OPS.has(o.op))) {
+        throw new BookError('STALE_BASE', 'пачка со структурной операцией на устаревшей ревизии');
+      }
+      normOps = rebaseOps(normOps, this._revLog, base);
+    }
 
     const ctx = this._newBatchCtx();
     const executedDeltas = [];
@@ -168,7 +182,6 @@ export class Book {
         appliedPublicOps.push(toPublicOp(op));
       }
     } catch (err) {
-      // Атомарный откат уже выполненных операций пачки без пересчёта и потери кэшированных значений
       const rollbackCtx = this._newBatchCtx();
       for (let i = executedDeltas.length - 1; i >= 0; i--) {
         this._undoDelta(executedDeltas[i], rollbackCtx, rollbackStash[i]);
@@ -179,6 +192,7 @@ export class Book {
 
     this._finalizeBatch(ctx);
     this.rev++;
+    this._revLog.push(batchForwardTransforms(normOps));
     this._undoStack.push({ forwardOps: appliedPublicOps, deltas: executedDeltas });
     this._redoStack.length = 0;
 
@@ -195,7 +209,9 @@ export class Book {
       this._undoDelta(commit.deltas[i], ctx);
     }
     this._finalizeBatch(ctx);
+    const normForward = commit.forwardOps.map((raw) => normalizeOp(raw));
     this.rev++;
+    this._revLog.push(batchInverseTransforms(normForward));
     this._redoStack.push(commit);
     return { rev: this.rev };
   }
@@ -213,6 +229,7 @@ export class Book {
     }
     this._finalizeBatch(ctx);
     this.rev++;
+    this._revLog.push(batchForwardTransforms(normOps));
     this._undoStack.push({ forwardOps: commit.forwardOps, deltas });
     return { rev: this.rev };
   }
