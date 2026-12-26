@@ -6,3 +6,19 @@ export class BookError extends Error {
     this.code = code;
   }
 }
+
+export class CellError {
+  constructor(code) {
+    this.code = code;
+  }
+}
+
+export const isError = (v) => v instanceof CellError;
+
+/** Прерывает вычисление формулы ошибкой. */
+export class Fail extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}

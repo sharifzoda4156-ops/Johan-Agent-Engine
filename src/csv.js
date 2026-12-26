@@ -1,6 +1,11 @@
 /** Лист в CSV: значения так, как их видит человек, от A1 до последней заполненной строки и столбца. */
 import { cellName, parseCell } from './address.js';
 
+function csvField(text) {
+  if (/[",\r\n]/.test(text)) return `"${text.replaceAll('"', '""')}"`;
+  return text;
+}
+
 export function toCsv(book, sheet) {
   const texts = new Map();
   let rows = 0;
@@ -16,7 +21,7 @@ export function toCsv(book, sheet) {
     const line = [];
     for (let col = 1; col <= cols; col++) {
       const text = texts.get(cellName({ row, col })) ?? '';
-      line.push(text.includes(',') ? `"${text}"` : text);
+      line.push(csvField(text));
     }
     out += `${line.join(',')}\n`;
   }

@@ -23,7 +23,11 @@ function run([file, command, ...args]) {
     case 'csv': return process.stdout.write(toCsv(book, args[0] ?? book.sheets()[0]));
     case 'get': return process.stdout.write(`${book.display(args[0])}\n`);
     case 'set': return change(() => book.apply({ op: 'set', at: args[0], input: args[1] ?? '' }));
-    case 'apply': return change(() => book.apply(JSON.parse(args[0])));
+    case 'apply': {
+      let parsed;
+      try { parsed = JSON.parse(args[0]); } catch { throw new BookError('VALIDATION', 'не JSON'); }
+      return change(() => book.apply(parsed));
+    }
     case 'undo': return change(() => book.undo());
     default: throw new BookError('VALIDATION', `неизвестная команда ${command}`);
   }
