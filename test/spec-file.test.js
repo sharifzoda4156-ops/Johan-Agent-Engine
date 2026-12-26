@@ -351,7 +351,7 @@ test('версия 1: диапазонное имя и несколько нер
   assert.equal(b.display('Sheet1!B1'), '=AAA1');
 });
 
-test('история не раздувается: состояния хранятся дельтами от текущих листов', { timeout: 30000 }, () => {
+test('история не раздувается: состояния хранятся дельтами', { timeout: 30000 }, () => {
   const dir = tmpDir();
   const file = path.join(dir, 'book.json');
   const b = createBook();
