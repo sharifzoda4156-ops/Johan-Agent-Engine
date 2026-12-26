@@ -301,7 +301,7 @@ export class Book {
     this.nextSheetId = 1;
     this.nextFormulaId = 1;
     this.rev = 0;
-    this.sheets = [{ id: this.#allocSheetId(), name: 'Sheet1', cells: new Map(), version: 0, indexCache: null }];
+    this.sheetList = [{ id: this.#allocSheetId(), name: 'Sheet1', cells: new Map(), version: 0, indexCache: null }];
     this.nameMap = new Map();
     this.formulaLoc = new Map(); // formula id -> { sheetId, addr }
     this.evaluator = new Evaluator(this);
@@ -317,15 +317,15 @@ export class Book {
 
   // ---- API чтения
   sheets() {
-    return this.sheets.map((s) => s.name);
+    return this.sheetList.map((s) => s.name);
   }
 
   sheetByName(name) {
-    return this.sheets.find((s) => s.name === name);
+    return this.sheetList.find((s) => s.name === name);
   }
 
   sheetById(id) {
-    return this.sheets.find((s) => s.id === id);
+    return this.sheetList.find((s) => s.id === id);
   }
 
   sheetCells(name) {
@@ -446,7 +446,7 @@ export class Book {
   // ---- история / patch
   #capturePatch() {
     return {
-      oldMeta: this.sheets.map((s) => ({ id: s.id, name: s.name })),
+      oldMeta: this.sheetList.map((s) => ({ id: s.id, name: s.name })),
       cells: new Map(),
       removedSheets: new Map(),
       namesBefore: cloneNamesMap(this.nameMap),
@@ -500,10 +500,10 @@ export class Book {
 
   #restorePatch(patch) {
     const oldIds = new Set(patch.oldMeta.map((m) => m.id));
-    for (let i = this.sheets.length - 1; i >= 0; i--) {
-      if (!oldIds.has(this.sheets[i].id)) this.sheets.splice(i, 1);
+    for (let i = this.sheetList.length - 1; i >= 0; i--) {
+      if (!oldIds.has(this.sheetList[i].id)) this.sheetList.splice(i, 1);
     }
-    const byId = new Map(this.sheets.map((s) => [s.id, s]));
+    const byId = new Map(this.sheetList.map((s) => [s.id, s]));
     const restored = [];
     for (const meta of patch.oldMeta) {
       let s = byId.get(meta.id);
@@ -514,8 +514,8 @@ export class Book {
       s.name = meta.name;
       restored.push(s);
     }
-    this.sheets = restored;
-    for (const s of this.sheets) {
+    this.sheetList = restored;
+    for (const s of this.sheetList) {
       if (patch.removedSheets.has(s.id)) {
         // У восстановленного листа уже точная копия состояния до пачки.
         s.version++;
@@ -540,7 +540,7 @@ export class Book {
 
   #rebuildFormulaLoc() {
     this.formulaLoc = new Map();
-    for (const sheet of this.sheets) {
+    for (const sheet of this.sheetList) {
       for (const [addr, rec] of sheet.cells) {
         if (rec.kind === 'formula') this.formulaLoc.set(rec.id, { sheetId: sheet.id, addr });
       }
@@ -559,7 +559,7 @@ export class Book {
       affectedIds: new Set(),
       valueEvents: new Map(),
     };
-    for (const sheet of this.sheets) {
+    for (const sheet of this.sheetList) {
       for (const [addr, rec] of sheet.cells) {
         if (rec.kind === 'formula') tx.forcedIds.add(rec.id);
       }
@@ -829,7 +829,7 @@ export class Book {
       valueEvents: new Map(), // key sheetId:row:col -> { sheetId, row, col, oldValue }
     };
     this.tx = tx;
-    const oldSheets = [...this.sheets];
+    const oldSheets = [...this.sheetList];
     const oldUndoLen = this.undoStack.length;
     try {
       const actions = [];
@@ -902,7 +902,7 @@ export class Book {
 
   #transformEventsInsertDelete(action) {
     if (!this.tx) return;
-    const targetSheet = this.sheets.find((s) => s.name === action.sheet);
+    const targetSheet = this.sheetList.find((s) => s.name === action.sheet);
     if (!targetSheet) return;
     const next = new Map();
     for (const ev of this.tx.valueEvents.values()) {
@@ -1005,7 +1005,7 @@ export class Book {
 
   #forceUsingNames(namesSet) {
     if (!namesSet.size) return;
-    for (const sheet of this.sheets) {
+    for (const sheet of this.sheetList) {
       for (const [addr, rec] of sheet.cells) {
         if (rec.kind !== 'formula') continue;
         for (const n of namesSet) {
@@ -1019,7 +1019,7 @@ export class Book {
   }
 
   #forceReferencingSheet(sheetName) {
-    for (const sheet of this.sheets) {
+    for (const sheet of this.sheetList) {
       for (const [addr, rec] of sheet.cells) {
         if (rec.kind !== 'formula') continue;
         if (astHasSheetRef(rec.ast, sheetName, sheet.name, this.nameMap)) {
@@ -1030,7 +1030,7 @@ export class Book {
   }
 
   #forceIntersectingRect(targetSheetName, rect) {
-    for (const sheet of this.sheets) {
+    for (const sheet of this.sheetList) {
       for (const [addr, rec] of sheet.cells) {
         if (rec.kind !== 'formula') continue;
         if (astIntersectsRect(rec.ast, sheet.name, targetSheetName, rect, this.nameMap)) {
@@ -1041,7 +1041,7 @@ export class Book {
   }
 
   #rewriteAllFormulas(action, { skipSheetId = null, rewriteSheetFor = null } = {}) {
-    for (const sheet of this.sheets) {
+    for (const sheet of this.sheetList) {
       if (sheet.id === skipSheetId) continue;
       for (const [addr, rec] of [...sheet.cells]) {
         if (rec.kind !== 'formula') continue;
@@ -1104,7 +1104,7 @@ export class Book {
       ? { type: op.op, sheet: sheet.name, at: op.at, count: op.count }
       : { type: op.op, sheet: sheet.name, atCol, count: op.count };
     // 1. Переписать формулы всех листов
-    for (const s of this.sheets) {
+    for (const s of this.sheetList) {
       for (const [addr, rec] of [...s.cells]) {
         if (rec.kind !== 'formula') continue;
         const res = rewriteAst(rec.ast, s.name, action);
@@ -1277,7 +1277,7 @@ export class Book {
         sourceFormulaNewLoc.set(e.rec.id, { sheetId: dstSheet.id, addr: cellName({ row: e.row + dr, col: e.col + dc }) });
       }
     }
-    for (const sheet of this.sheets) {
+    for (const sheet of this.sheetList) {
       for (const [addr, rec] of [...sheet.cells]) {
         if (rec.kind !== 'formula') continue;
         const c = parseCell(addr);
@@ -1353,10 +1353,10 @@ export class Book {
     if (this.sheetByName(op.name)) throw new BookError('SHEET_EXISTS', `лист ${op.name} уже есть`);
     const sheet = { id: this.#allocSheetId(), name: op.name, cells: new Map(), version: 0, indexCache: null };
     let index;
-    if (!('index' in op)) index = this.sheets.length;
-    else if (op.index > this.sheets.length) index = this.sheets.length;
+    if (!('index' in op)) index = this.sheetList.length;
+    else if (op.index > this.sheetList.length) index = this.sheetList.length;
     else index = op.index;
-    this.sheets.splice(index, 0, sheet);
+    this.sheetList.splice(index, 0, sheet);
     op.index = index;
     this.#forceReferencingSheet(op.name);
   }
@@ -1368,7 +1368,7 @@ export class Book {
     const newName = op.name;
     const action = { type: 'renameSheet', from: oldName, to: newName };
     // Формулы переписываем до смены имени листа
-    for (const s of this.sheets) {
+    for (const s of this.sheetList) {
       for (const [addr, rec] of [...s.cells]) {
         if (rec.kind !== 'formula') continue;
         const res = rewriteAst(rec.ast, s.name, action);
@@ -1390,7 +1390,7 @@ export class Book {
 
   #opRemoveSheet(op) {
     const sheet = this.#need(op.sheet);
-    if (this.sheets.length === 1) throw new BookError('LAST_SHEET', 'нельзя удалить последний лист');
+    if (this.sheetList.length === 1) throw new BookError('LAST_SHEET', 'нельзя удалить последний лист');
     const removedName = sheet.name;
     const action = { type: 'removeSheet', sheet: removedName };
     const forcedNames = new Set();
@@ -1401,7 +1401,7 @@ export class Book {
       }
     }
     // Формулы на остальных листах
-    for (const s of this.sheets) {
+    for (const s of this.sheetList) {
       if (s.id === sheet.id) continue;
       for (const [addr, rec] of [...s.cells]) {
         if (rec.kind !== 'formula') continue;
@@ -1420,8 +1420,8 @@ export class Book {
     for (const rec of sheet.cells.values()) {
       if (rec.kind === 'formula') this.formulaLoc.delete(rec.id);
     }
-    const idx = this.sheets.indexOf(sheet);
-    this.sheets.splice(idx, 1);
+    const idx = this.sheetList.indexOf(sheet);
+    this.sheetList.splice(idx, 1);
     // События значений на удалённом листе
     if (this.tx) {
       for (const [key, ev] of [...this.tx.valueEvents]) {
@@ -1450,7 +1450,7 @@ export class Book {
     // Реестр формул
     const formulaList = [];
     const formulaById = new Map();
-    for (const sheet of this.sheets) {
+    for (const sheet of this.sheetList) {
       for (const [addr, rec] of sheet.cells) {
         if (rec.kind !== 'formula') continue;
         const c = parseCell(addr);
@@ -1665,7 +1665,7 @@ export class Book {
       const i = comp[0];
       const f = formulaList[i];
       if (!pending.has(f.id)) continue;
-      const sheet = this.sheets.find((s) => s.id === f.sheetId);
+      const sheet = this.sheetList.find((s) => s.id === f.sheetId);
       if (!sheet) continue;
       const rec = sheet.cells.get(f.addr);
       if (!rec || rec.kind !== 'formula' || rec.id !== f.id) continue;
@@ -1752,7 +1752,7 @@ export class Book {
         if (rec && rec.kind === 'formula') tx.forcedIds.add(rec.id);
       }
       // Формулы, вернувшиеся отменой (их не было до отмены)
-      for (const sheet of this.sheets) {
+      for (const sheet of this.sheetList) {
         for (const [addr, rec] of sheet.cells) {
           if (rec.kind !== 'formula') continue;
           if (!idsPresentBefore.has(rec.id)) tx.forcedIds.add(rec.id);
@@ -1793,7 +1793,7 @@ export class Book {
     // Копируем основную часть финализации через внутренний вызов без записи patch
     const formulaList = [];
     const formulaById = new Map();
-    for (const sheet of this.sheets) {
+    for (const sheet of this.sheetList) {
       for (const [addr, rec] of sheet.cells) {
         if (rec.kind !== 'formula') continue;
         const c = parseCell(addr);
@@ -1986,7 +1986,7 @@ export class Book {
 
   exportHistory() {
     const ids = [];
-    for (const sheet of this.sheets) {
+    for (const sheet of this.sheetList) {
       const entries = [];
       for (const [addr, rec] of sheet.cells) {
         if (rec.kind === 'formula') entries.push([addr, rec.id]);
@@ -1994,7 +1994,7 @@ export class Book {
       entries.sort((a, b) => compareCells(a[0], b[0]));
       for (const [addr, id] of entries) ids.push([sheet.name, addr, id]);
     }
-    const sheetIds = this.sheets.map((s) => [s.name, s.id]);
+    const sheetIds = this.sheetList.map((s) => [s.name, s.id]);
     const encodeRec = (rec) => {
       if (!rec) return null;
       if (rec.kind === 'value') {
@@ -2102,13 +2102,13 @@ export class Book {
       };
     };
     if (h.sheetIds) {
-      for (const s of this.sheets) {
+      for (const s of this.sheetList) {
         const found = h.sheetIds.find(([name]) => name === s.name);
         if (found) s.id = found[1];
       }
     }
     if (h.ids) {
-      for (const sheet of this.sheets) {
+      for (const sheet of this.sheetList) {
         for (const [addr, rec] of sheet.cells) {
           if (rec.kind !== 'formula') continue;
           const found = h.ids.find(([sn, a]) => sn === sheet.name && a === addr);
