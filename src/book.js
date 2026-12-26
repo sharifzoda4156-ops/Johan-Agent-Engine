@@ -175,6 +175,16 @@ function prepareOp(op) {
   }
 }
 
+function clonePlain(v) {
+  if (Array.isArray(v)) return v.map(clonePlain);
+  if (isPlainObject(v)) {
+    const o = {};
+    for (const [k, x] of Object.entries(v)) o[k] = clonePlain(x);
+    return o;
+  }
+  return v;
+}
+
 function cloneAddr(a) {
   return { ...a, from: { ...a.from }, to: { ...a.to } };
 }
@@ -533,15 +543,22 @@ function analyzeAst(book, ast, formulaSheet) {
   const ranges = [];
   const usedNames = new Set();
   const referencedSheets = new Set();
+  const explicitSheets = new Set();
   const walk = (node) => {
     switch (node.type) {
       case 'ref': {
-        if (node.sheet !== null) referencedSheets.add(node.sheet);
+        if (node.sheet !== null) {
+          referencedSheets.add(node.sheet);
+          explicitSheets.add(node.sheet);
+        }
         cells.push({ sheet: node.sheet ?? formulaSheet, row: node.row, col: node.col });
         break;
       }
       case 'range': {
-        if (node.sheet !== null) referencedSheets.add(node.sheet);
+        if (node.sheet !== null) {
+          referencedSheets.add(node.sheet);
+          explicitSheets.add(node.sheet);
+        }
         ranges.push({
           sheet: node.sheet ?? formulaSheet,
           r1: node.from.row, c1: node.from.col, r2: node.to.row, c2: node.to.col,
@@ -571,7 +588,29 @@ function analyzeAst(book, ast, formulaSheet) {
     }
   };
   walk(ast);
-  return { cells, ranges, usedNames, referencedSheets };
+  return {
+    cells, ranges, usedNames, referencedSheets, explicitSheets,
+  };
+}
+
+function astUsesExplicitSheet(ast, sheetName) {
+  let found = false;
+  const walk = (node) => {
+    if (found) return;
+    switch (node.type) {
+      case 'ref':
+      case 'range':
+        if (node.sheet === sheetName) found = true;
+        break;
+      case 'group': walk(node.inner); break;
+      case 'unary': walk(node.arg); break;
+      case 'chain': for (const a of node.args) { walk(a); if (found) break; } break;
+      case 'call': for (const a of node.args) { walk(a); if (found) break; } break;
+      default: break;
+    }
+  };
+  walk(ast);
+  return found;
 }
 
 function makeCanonicalOp(p) {
@@ -777,11 +816,12 @@ export class Book {
     }
     this.rev += 1;
     const after = this.#snapshot();
-    const record = { ops: applied, before, after };
+    const stored = applied.map(clonePlain);
+    const record = { ops: stored, before, after };
     this.undoStack.push(record);
     this.redoStack = [];
-    this.history[this.rev] = { actions: applied };
-    return { rev: this.rev, ops: applied };
+    this.history[this.rev] = { actions: stored.map(clonePlain) };
+    return { rev: this.rev, ops: applied.map(clonePlain) };
   }
 
   undo() {
@@ -862,7 +902,7 @@ export class Book {
         : null;
       ctx.baselines.set(cell, baseline);
       sheet.set(addr, cell);
-      if (!sameFormula) ctx.dirtyCells.add(cell);
+      if (!sameFormula || (old && ctx.dirtyCells.has(old))) ctx.dirtyCells.add(cell);
     } else {
       const value = parseInput(p.inputRaw);
       const cell = new Cell(p.inputRaw, null, value, false);
@@ -903,7 +943,7 @@ export class Book {
           const baseline = ctx.baselines.has(cell) ? ctx.baselines.get(cell) : cell.value;
           ctx.baselines.set(nc, baseline);
           sh.set(addr, nc);
-          if (r.dirty) ctx.dirtyCells.add(nc);
+          if (r.dirty || ctx.dirtyCells.has(cell)) ctx.dirtyCells.add(nc);
         }
       }
     }
@@ -1035,7 +1075,7 @@ export class Book {
           const nc = new Cell(input, r.ast, cell.value, moved ? false : cell.cycle);
           ctx.baselines.set(nc, baseline);
           sh.set(addr, nc);
-          if (r.dirty || moved) ctx.dirtyCells.add(nc);
+          if (r.dirty || moved || ctx.dirtyCells.has(cell)) ctx.dirtyCells.add(nc);
         }
       }
     }
@@ -1096,12 +1136,16 @@ export class Book {
     for (const s of this.sheetsArr) {
       for (const [addr, cell] of [...s.cells.entries()]) {
         if (!cell.formula) continue;
+        const appeared = astUsesExplicitSheet(cell.ast, p.name);
         const ast = transformAstRename(cell.ast, old, p.name);
         if (ast !== cell.ast) {
           const nc = new Cell(formatFormula(ast), ast, cell.value, cell.cycle);
           const baseline = ctx.baselines.has(cell) ? ctx.baselines.get(cell) : cell.value;
           ctx.baselines.set(nc, baseline);
           s.set(addr, nc);
+          if (appeared || ctx.dirtyCells.has(cell)) ctx.dirtyCells.add(nc);
+        } else if (appeared) {
+          ctx.dirtyCells.add(cell);
         }
       }
     }
@@ -1127,7 +1171,7 @@ export class Book {
           const baseline = ctx.baselines.has(cell) ? ctx.baselines.get(cell) : cell.value;
           ctx.baselines.set(nc, baseline);
           s.set(addr, nc);
-          if (r.dirty) ctx.dirtyCells.add(nc);
+          if (r.dirty || ctx.dirtyCells.has(cell)) ctx.dirtyCells.add(nc);
         }
       }
     }
@@ -1295,7 +1339,7 @@ export class Book {
     }
     if (ctx.addedSheets.size) {
       for (const node of nodes) {
-        for (const shName of node.analysis.referencedSheets) {
+        for (const shName of node.analysis.explicitSheets) {
           if (ctx.addedSheets.has(shName)) { dirty[node.index] = 1; break; }
         }
       }
@@ -1432,12 +1476,26 @@ export class Book {
     };
     for (const action of actions) this.#simulateAction(pred, action, ctx);
     this.#restore(snap);
+    const structuralActions = actions.some((a) => [
+      'insertRows', 'deleteRows', 'insertCols', 'deleteCols', 'move',
+      'renameSheet', 'removeSheet', 'addSheet',
+    ].includes(a.op));
     const allNames = new Set([...preNames.keys(), ...this.nameMap.keys()]);
     for (const name of allNames) {
-      if (!sameDef(preNames.get(name), this.nameMap.get(name))) ctx.changedNames.add(name);
+      const a = preNames.get(name);
+      const b = this.nameMap.get(name);
+      if (sameDef(a, b)) continue;
+      if (!a || !b || !!a.refError !== !!b.refError || a.isRange !== b.isRange
+        || (a.isRange && b.isRange
+          && (a.to.row - a.from.row !== b.to.row - b.from.row
+            || a.to.col - a.from.col !== b.to.col - b.from.col))) {
+        ctx.changedNames.add(name);
+      } else if (!structuralActions) {
+        ctx.changedNames.add(name);
+      }
     }
-    for (const sh of this.sheetsArr) {
-      if (!preSheetNames.has(sh.name)) ctx.addedSheets.add(sh.name);
+    for (const action of actions) {
+      if (action.op === 'addSheet' && action.name) ctx.addedSheets.add(action.name);
     }
     for (const sh of this.sheetsArr) {
       for (const e of sh.queryRect(1, 1, MAX_ROW, MAX_COL)) {

@@ -1,11 +1,21 @@
 import { BookError } from './errors.js';
 import {
-  MAX_COL, MAX_ROW, colNumber, isIdentChar, isIdentifier, validSheetName,
+  MAX_COL, MAX_ROW, colNumber, isIdentChar, isIdentifier, isLetter, validSheetName,
 } from './address.js';
 import { inLimit, parseDecimal } from './numbers.js';
 
 const isAsciiLetter = (ch) => (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
 const isAsciiDigit = (ch) => ch >= '0' && ch <= '9';
+
+function scanIdent(src, pos) {
+  let i = pos;
+  while (i < src.length) {
+    const ch = String.fromCodePoint(src.codePointAt(i));
+    if (!isIdentChar(ch)) break;
+    i += ch.length;
+  }
+  return i;
+}
 
 function cellAt(src, pos) {
   let i = pos;
@@ -114,8 +124,7 @@ export function tokenize(src) {
         continue;
       }
       if (ch === '$') throw new BookError('BAD_FORMULA', 'неверный адрес');
-      let i = pos;
-      while (i < n && isIdentChar(src[i])) i++;
+      const i = scanIdent(src, pos);
       const word = src.slice(pos, i);
       if (src[i] === '!') {
         if (!isIdentifier(word) || !validSheetName(word)) {
@@ -130,9 +139,9 @@ export function tokenize(src) {
       continue;
     }
 
-    if (ch === '_' || /^\p{L}$/u.test(ch)) {
-      let i = pos;
-      while (i < n && isIdentChar(src[i])) i++;
+    const firstChar = String.fromCodePoint(src.codePointAt(pos));
+    if (firstChar === '_' || isLetter(firstChar)) {
+      const i = scanIdent(src, pos);
       const word = src.slice(pos, i);
       if (src[i] === '!') {
         if (!isIdentifier(word) || !validSheetName(word)) {
