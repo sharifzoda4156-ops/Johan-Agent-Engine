@@ -1,9 +1,10 @@
-import { expandRange } from './address.js';
+import { cellName, expandRange } from './address.js';
+import { decDiv, decMul, inLimit, ZERO } from './decimal.js';
 import { FUNCTIONS, LAZY } from './functions.js';
 import { parse } from './parser.js';
-import { CellError, Fail, isError, toNumber, toText } from './values.js';
+import { boolVal, compareValues, EMPTY, errVal, Fail, isError, numVal, parseLiteralInput, textVal, toNumber, toText } from './values.js';
 
-/** Считает значения ячеек по требованию и помнит их до следующей правки. */
+/** Переходный вычислитель на новом AST и точных числах (разреженный движок и циклы — этап 2). */
 export class Evaluator {
   constructor(book) {
     this.book = book;
@@ -13,23 +14,28 @@ export class Evaluator {
 
   value(sheet, addr) {
     const cells = this.book.sheetCells(sheet);
-    if (!cells) return new CellError('#REF!');
+    if (!cells) return errVal('#REF!');
     const raw = cells[addr];
-    if (raw === undefined) return null;
-    if (typeof raw !== 'string' || raw[0] !== '=') return raw;
+    if (raw === undefined) return EMPTY;
+    if (typeof raw !== 'string') {
+      if (typeof raw === 'number') return parseLiteralInput(String(raw));
+      if (typeof raw === 'boolean') return boolVal(raw);
+      return EMPTY;
+    }
+    if (raw[0] !== '=') return parseLiteralInput(raw);
 
     const id = `${sheet}!${addr}`;
     if (this.cache.has(id)) return this.cache.get(id);
-    if (this.active.has(id)) return new CellError('#CYCLE!');
+    if (this.active.has(id)) return errVal('#CYCLE!');
     this.active.add(id);
     let value;
     try {
       value = this.evaluate(parse(raw), sheet);
-      if (value === null) value = 0;
-      if (Array.isArray(value)) value = new CellError('#VALUE!');
+      if (Array.isArray(value)) value = errVal('#VALUE!');
+      else if (value.type === 'empty') value = numVal(ZERO);
     } catch (e) {
       if (!(e instanceof Fail)) throw e;
-      value = new CellError(e.code);
+      value = errVal(e.code);
     }
     this.active.delete(id);
     this.cache.set(id, value);
@@ -38,25 +44,45 @@ export class Evaluator {
 
   evaluate(node, sheet) {
     switch (node.type) {
-      case 'literal':
-        return node.value;
+      case 'number':
+        return numVal(node.value);
+      case 'text':
+        return textVal(node.value);
+      case 'bool':
+        return boolVal(node.value);
       case 'error':
-        throw new Fail(node.code);
+        return errVal(node.code);
+      case 'paren':
+        return this.evaluate(node.expr, sheet);
       case 'ref':
-        return this.value(node.sheet ?? sheet, node.addr);
-      case 'range':
-        return expandRange(node.from, node.to).map((addr) => this.value(node.sheet ?? sheet, addr));
+        return this.value(node.explicitSheet ? node.sheet : sheet, cellName({ row: node.r, col: node.c }));
+      case 'range': {
+        const s = node.explicitSheet ? node.sheet : sheet;
+        return expandRange(
+          cellName({ row: node.r1, col: node.c1 }),
+          cellName({ row: node.r2, col: node.c2 }),
+        ).map((addr) => this.value(s, addr));
+      }
       case 'name': {
         const ref = this.book.nameRef(node.name);
-        if (!ref) throw new Fail('#NAME?');
+        if (!ref) return errVal('#NAME?');
+        if (ref === '#REF!') return errVal('#REF!');
         return this.evaluate(parse(`=${ref}`), sheet);
       }
       case 'unary': {
         const v = toNumber(this.scalar(node.arg, sheet));
-        return node.op === '-' ? -v : v;
+        const res = node.op === '-' && v !== ZERO ? -v : v;
+        if (!inLimit(res)) throw new Fail('#NUM!');
+        return numVal(res);
       }
-      case 'binary':
-        return this.binary(node.op, this.scalar(node.left, sheet), this.scalar(node.right, sheet));
+      case 'chain': {
+        let acc = this.scalar(node.first, sheet);
+        for (const item of node.rest) {
+          const right = this.scalar(item.right, sheet);
+          acc = this.binary(item.op, acc, right);
+        }
+        return acc;
+      }
       case 'call':
         return this.call(node, sheet);
       default:
@@ -67,7 +93,7 @@ export class Evaluator {
   scalar(node, sheet) {
     const v = this.evaluate(node, sheet);
     if (Array.isArray(v)) throw new Fail('#VALUE!');
-    if (isError(v)) throw new Fail(v.code);
+    if (isError(v)) throw new Fail(v.value);
     return v;
   }
 
@@ -80,21 +106,41 @@ export class Evaluator {
 
   binary(op, a, b) {
     switch (op) {
-      case '+': return toNumber(a) + toNumber(b);
-      case '-': return toNumber(a) - toNumber(b);
-      case '*': return toNumber(a) * toNumber(b);
-      case '/': {
-        const d = toNumber(b);
-        if (d === 0) throw new Fail('#DIV/0!');
-        return toNumber(a) / d;
+      case '+': {
+        const res = toNumber(a) + toNumber(b);
+        if (!inLimit(res)) throw new Fail('#NUM!');
+        return numVal(res);
       }
-      case '&': return toText(a) + toText(b);
-      case '=': return a === b;
-      case '<>': return a !== b;
-      case '<': return a < b;
-      case '<=': return a <= b;
-      case '>': return a > b;
-      default: return a >= b;
+      case '-': {
+        const res = toNumber(a) - toNumber(b);
+        if (!inLimit(res)) throw new Fail('#NUM!');
+        return numVal(res);
+      }
+      case '*': {
+        const res = decMul(toNumber(a), toNumber(b));
+        if (!inLimit(res)) throw new Fail('#NUM!');
+        return numVal(res);
+      }
+      case '/': {
+        const res = decDiv(toNumber(a), toNumber(b));
+        if (res === null) throw new Fail('#DIV/0!');
+        if (!inLimit(res)) throw new Fail('#NUM!');
+        return numVal(res);
+      }
+      case '&':
+        return textVal(toText(a) + toText(b));
+      case '=':
+        return boolVal(compareValues(a, b) === 0);
+      case '<>':
+        return boolVal(compareValues(a, b) !== 0);
+      case '<':
+        return boolVal(compareValues(a, b) < 0);
+      case '<=':
+        return boolVal(compareValues(a, b) <= 0);
+      case '>':
+        return boolVal(compareValues(a, b) > 0);
+      default:
+        return boolVal(compareValues(a, b) >= 0);
     }
   }
 }

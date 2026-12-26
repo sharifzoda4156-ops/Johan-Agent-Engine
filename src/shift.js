@@ -1,18 +1,18 @@
-// Поправка формул при вставке и удалении строк и при переименовании листа.
+// Переходная обёртка на базе AST-переписчика (будет удалена на этапе 3).
+import { formatFormula, parse } from './parser.js';
+import { rewriteAst } from './rewrite.js';
 
-const REF = /(?:([A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*)!)?([A-Z]{1,3})([0-9]+)/g;
-
-/** Сдвигает номера строк от at на delta в ссылках на лист target. */
 export function shiftRows(formula, sheet, target, at, delta) {
-  return formula.replace(REF, (whole, refSheet, col, row) => {
-    if ((refSheet ?? sheet) !== target) return whole;
-    const n = Number(row);
-    if (n < at) return whole;
-    if (delta < 0 && n < at - delta) return '#REF!';
-    return `${refSheet ? `${refSheet}!` : ''}${col}${n + delta}`;
-  });
+  const ast = parse(formula);
+  const transform = delta >= 0
+    ? { op: 'insertRows', sheet: target, at, count: delta }
+    : { op: 'deleteRows', sheet: target, at, count: -delta };
+  const res = rewriteAst(ast, sheet, sheet, transform);
+  return formatFormula(res.ast);
 }
 
 export function renameInFormula(formula, from, to) {
-  return formula.replaceAll(`${from}!`, `${to}!`);
+  const ast = parse(formula);
+  const res = rewriteAst(ast, from, from, { op: 'renameSheet', sheet: from, name: to });
+  return formatFormula(res.ast);
 }

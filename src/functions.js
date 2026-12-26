@@ -1,79 +1,149 @@
-// Функции формул. Аргументы приходят уже вычисленными: значение или массив значений диапазона.
-import { CellError, Fail, isError, toNumber, toText } from './values.js';
+// Базовые функции на точной арифметике (полный набор 17 функций — этап 2).
+import { codePointLength, decRound, divRoundHalfAway, inLimit, SCALE, ZERO } from './decimal.js';
+import { boolVal, Fail, isError, numVal, textVal, toBool, toNumber, toText } from './values.js';
 
 function numbers(args) {
   const out = [];
   for (const arg of args) {
     if (Array.isArray(arg)) {
       for (const v of arg) {
-        if (isError(v)) throw new Fail(v.code);
-        if (typeof v === 'number') out.push(v);
+        if (isError(v)) throw new Fail(v.value);
+        if (v.type === 'number') out.push(v.value);
       }
-    } else if (arg !== null) out.push(toNumber(arg));
+    } else {
+      if (isError(arg)) throw new Fail(arg.value);
+      out.push(toNumber(arg));
+    }
   }
   return out;
 }
 
-const flat = (args) => args.flat().filter((v) => v !== null);
-
-function one(v) {
+const one = (v) => {
   if (Array.isArray(v)) throw new Fail('#VALUE!');
+  if (isError(v)) throw new Fail(v.value);
   return v;
-}
-
-const sum = (list) => list.reduce((a, b) => a + b, 0);
+};
 
 export const FUNCTIONS = {
-  SUM: (...args) => sum(numbers(args)),
+  SUM: (...args) => {
+    let total = ZERO;
+    for (const n of numbers(args)) total += n;
+    if (!inLimit(total)) throw new Fail('#NUM!');
+    return numVal(total);
+  },
 
-  COUNT: (...args) => flat(args).length,
+  COUNT: (...args) => {
+    let n = 0;
+    for (const arg of args) {
+      if (Array.isArray(arg)) {
+        for (const v of arg) if (v.type === 'number') n++;
+      } else if (arg.type === 'number') {
+        n++;
+      }
+    }
+    return numVal(BigInt(n) * SCALE);
+  },
 
   AVERAGE: (...args) => {
     const list = numbers(args);
-    return list.length ? sum(list) / list.length : 0;
+    if (!list.length) throw new Fail('#DIV/0!');
+    let total = ZERO;
+    for (const n of list) total += n;
+    const avg = divRoundHalfAway(total, BigInt(list.length));
+    if (!inLimit(avg)) throw new Fail('#NUM!');
+    return numVal(avg);
   },
 
   MIN: (...args) => {
     const list = numbers(args);
-    return list.length ? Math.min(...list) : 0;
+    if (!list.length) return numVal(ZERO);
+    let m = list[0];
+    for (let i = 1; i < list.length; i++) if (list[i] < m) m = list[i];
+    return numVal(m);
   },
 
   MAX: (...args) => {
     const list = numbers(args);
-    return list.length ? Math.max(...list) : 0;
+    if (!list.length) return numVal(ZERO);
+    let m = list[0];
+    for (let i = 1; i < list.length; i++) if (list[i] > m) m = list[i];
+    return numVal(m);
   },
 
-  AND: (...args) => flat(args).every((v) => toNumber(v) !== 0),
-
-  OR: (...args) => flat(args).some((v) => toNumber(v) !== 0),
-
-  NOT: (v) => toNumber(one(v)) === 0,
-
-  ROUND: (v, digits = 0) => {
-    const k = 10 ** toNumber(one(digits));
-    return Math.round(toNumber(one(v)) * k) / k;
+  AND: (...args) => {
+    const vals = [];
+    for (const arg of args) {
+      if (Array.isArray(arg)) {
+        for (const v of arg) {
+          if (isError(v)) throw new Fail(v.value);
+          if (v.type === 'bool' || v.type === 'number') vals.push(toBool(v));
+        }
+      } else {
+        if (isError(arg)) throw new Fail(arg.value);
+        vals.push(toBool(arg));
+      }
+    }
+    if (!vals.length) throw new Fail('#VALUE!');
+    return boolVal(vals.every(Boolean));
   },
 
-  ABS: (v) => Math.abs(toNumber(one(v))),
+  OR: (...args) => {
+    const vals = [];
+    for (const arg of args) {
+      if (Array.isArray(arg)) {
+        for (const v of arg) {
+          if (isError(v)) throw new Fail(v.value);
+          if (v.type === 'bool' || v.type === 'number') vals.push(toBool(v));
+        }
+      } else {
+        if (isError(arg)) throw new Fail(arg.value);
+        vals.push(toBool(arg));
+      }
+    }
+    if (!vals.length) throw new Fail('#VALUE!');
+    return boolVal(vals.some(Boolean));
+  },
 
-  LEN: (v) => toText(one(v)).length,
+  NOT: (v) => boolVal(!toBool(one(v))),
 
-  CONCAT: (...args) => flat(args).map((v) => {
-    if (isError(v)) throw new Fail(v.code);
-    return toText(v);
-  }).join(''),
+  ROUND: (v, digits) => {
+    const x = toNumber(one(v));
+    const n = digits === undefined ? ZERO : toNumber(one(digits));
+    const res = decRound(x, n);
+    if (res === null) throw new Fail('#NUM!');
+    return numVal(res);
+  },
+
+  ABS: (v) => {
+    const x = toNumber(one(v));
+    return numVal(x < ZERO ? -x : x);
+  },
+
+  LEN: (v) => numVal(BigInt(codePointLength(toText(one(v)))) * SCALE),
+
+  CONCAT: (...args) => {
+    let out = '';
+    for (const arg of args) {
+      if (Array.isArray(arg)) {
+        for (const v of arg) out += toText(v);
+      } else {
+        out += toText(arg);
+      }
+    }
+    return textVal(out);
+  },
 };
 
-/** IF и IFERROR получают невычисленные аргументы. */
 export const LAZY = {
-  IF: (evaluate, test, yes, no) => (toNumber(one(evaluate(test))) !== 0 ? evaluate(yes) : no ? evaluate(no) : false),
+  IF: (evaluate, test, yes, no) => (toBool(one(evaluate(test))) ? evaluate(yes) : no ? evaluate(no) : boolVal(false)),
 
   IFERROR: (evaluate, value, other) => {
     try {
       const v = evaluate(value);
+      if (Array.isArray(v)) return evaluate(other);
       return isError(v) ? evaluate(other) : v;
     } catch (e) {
-      if (e instanceof Fail || e instanceof CellError) return evaluate(other);
+      if (e instanceof Fail) return evaluate(other);
       throw e;
     }
   },

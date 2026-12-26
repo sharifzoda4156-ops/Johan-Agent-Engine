@@ -1,10 +1,10 @@
 import { cellName, compareCells, parseAddress, parseCell } from './address.js';
 import { BookError } from './errors.js';
 import { Evaluator } from './evaluator.js';
-import { parse } from './parser.js';
+import { formatFormula, parse } from './parser.js';
 import { renameInFormula, shiftRows } from './shift.js';
 import { readFile, writeFile } from './storage.js';
-import { parseInput, toText, typeOf } from './values.js';
+import { displayValue, parseLiteralInput, toPublicValue } from './values.js';
 
 /**
  * Книга: листы с ячейками. Ячейка хранит введённое: число, текст, логическое значение
@@ -39,7 +39,7 @@ export class Book {
   display(at) {
     const { sheet, addr } = parseAddress(at);
     this.#need(sheet);
-    return toText(this.evaluator.value(sheet, addr));
+    return displayValue(this.evaluator.value(sheet, addr));
   }
 
   get(at) {
@@ -47,7 +47,11 @@ export class Book {
     this.#need(sheet);
     const raw = this.sheetCells(sheet)[addr];
     const value = this.evaluator.value(sheet, addr);
-    return { input: raw === undefined ? '' : toText(raw), type: typeOf(value), value: toText(value) };
+    return {
+      input: raw === undefined ? '' : String(raw),
+      type: value.type,
+      value: toPublicValue(value),
+    };
   }
 
   /** Заполненные ячейки листа построчно. */
@@ -56,7 +60,13 @@ export class Book {
     const cells = this.sheetCells(sheet);
     return Object.keys(cells).sort(compareCells).map((addr) => {
       const value = this.evaluator.value(sheet, addr);
-      return { at: addr, input: toText(cells[addr]), type: typeOf(value), value: toText(value), text: toText(value) };
+      return {
+        at: addr,
+        input: String(cells[addr]),
+        type: value.type,
+        value: toPublicValue(value),
+        text: displayValue(value),
+      };
     });
   }
 
@@ -73,6 +83,7 @@ export class Book {
     if (!this.last) throw new BookError('NOTHING_TO_UNDO', 'нечего отменять');
     this.data.sheets = this.last;
     this.last = null;
+    this.evaluator = new Evaluator(this);
   }
 
   #applyOne(op) {
@@ -99,9 +110,12 @@ export class Book {
     const cells = this.sheetCells(sheet);
     if (input === '') delete cells[addr];
     else if (input[0] === '=') {
-      parse(input);
+      const ast = parse(input);
+      cells[addr] = formatFormula(ast);
+    } else {
+      parseLiteralInput(input);
       cells[addr] = input;
-    } else cells[addr] = parseInput(input);
+    }
   }
 
   #shift(target, at, delta) {
