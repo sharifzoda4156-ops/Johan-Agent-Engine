@@ -1,6 +1,9 @@
 import sys
 
-from .check import check
+from .check import run
 
 if __name__ == "__main__":
-    print(check(sys.argv[1]))
+    if len(sys.argv) < 2:
+        sys.stdout.write('{"error":"BAD_FILE"}\n')
+        sys.exit(2)
+    sys.exit(run(sys.argv[1]))
