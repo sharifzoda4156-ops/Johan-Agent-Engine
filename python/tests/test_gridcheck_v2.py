@@ -288,6 +288,44 @@ class GridcheckV2Test(unittest.TestCase):
             )
             self.assertLess(elapsed, 20.0)
 
+    def test_empty_cell_not_counted_as_filled(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "book.json")
+            write_v2(path, [sheet("Sheet1", {
+                "A1": cell("", "empty", None),
+                "A2": cell("5", "number", "5"),
+            })])
+            res = run_cli(path)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(
+                res.stdout,
+                canonical({"cells": 1, "formulas": 0, "ok": True}) + "\n",
+            )
+
+    def test_strict_bad_file_for_rev_history_type_and_value(self):
+        with tempfile.TemporaryDirectory() as d:
+            cases = [
+                ("rev", {"v": 2, "rev": -1, "sheets": [sheet("Sheet1", {})], "names": {}, "history": {}}),
+                ("histlist", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {})], "names": {}, "history": []}),
+                ("histnull", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {})], "names": {}, "history": None}),
+                ("bogus", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {"A1": cell("1", "bogus", "1")})], "names": {}, "history": {}}),
+                ("num", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {"A1": cell("1", "number", 1)})], "names": {}, "history": {}}),
+                ("bignum", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {"A1": cell("1", "number", "1000000000000000000")})], "names": {}, "history": {}}),
+                ("emptyinput", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {"A1": cell("", "number", "1")})], "names": {}, "history": {}}),
+                ("badname", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {})], "names": {"A1": "Sheet1!$A$1"}, "history": {}}),
+            ]
+            for name, doc in cases:
+                path = os.path.join(d, name + ".json")
+                write_doc(path, doc)
+                res = run_cli(path)
+                self.assertEqual(res.returncode, 2, name + ": " + res.stdout)
+                self.assertEqual(res.stdout, '{"error":"BAD_FILE"}\n', name)
+
+            no_hist = os.path.join(d, "nohist.json")
+            write_doc(no_hist, {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {"A1": cell("1", "number", "1")})], "names": {}})
+            res = run_cli(no_hist)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
     def test_long_formulas_and_deep_nesting(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "long.json")

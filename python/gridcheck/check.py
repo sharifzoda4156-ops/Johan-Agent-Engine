@@ -1268,6 +1268,44 @@ def evaluate_book(sheets, names):
         nd["cell"].value = evaluate_formula(sheets, names, nd["cell"].ast, nd["sheet_name"])
 
 
+def validate_stored_cell(raw):
+    if not isinstance(raw, dict):
+        raise BadFile()
+    if set(raw.keys()) != {"input", "type", "value"}:
+        raise BadFile()
+    inp = raw["input"]
+    typ = raw["type"]
+    val = raw["value"]
+    if not isinstance(inp, str) or not isinstance(typ, str):
+        raise BadFile()
+    if typ == "number":
+        if not isinstance(val, str):
+            raise BadFile()
+        n = parse_decimal(val)
+        if n is None or not in_limit(n) or format_number(n) != val:
+            raise BadFile()
+    elif typ == "text":
+        if not isinstance(val, str):
+            raise BadFile()
+    elif typ == "bool":
+        if type(val) is not bool:
+            raise BadFile()
+    elif typ == "error":
+        if not isinstance(val, str) or val not in ERROR_CODES:
+            raise BadFile()
+    elif typ == "empty":
+        if val is not None:
+            raise BadFile()
+    else:
+        raise BadFile()
+    if inp == "":
+        if typ != "empty":
+            raise BadFile()
+    elif typ == "empty":
+        raise BadFile()
+    return typ
+
+
 def build_sheets(data):
     sheets_data = data.get("sheets")
     if not isinstance(sheets_data, list) or not sheets_data:
@@ -1275,7 +1313,7 @@ def build_sheets(data):
     sheets = {}
     order = []
     for sd in sheets_data:
-        if not isinstance(sd, dict):
+        if not isinstance(sd, dict) or set(sd.keys()) != {"name", "cells"}:
             raise BadFile()
         name = sd.get("name")
         if not valid_sheet_name(name) or name in sheets:
@@ -1294,8 +1332,9 @@ def build_sheets(data):
             row = int(m.group(2))
             if not (1 <= col <= MAX_COL and 1 <= row <= MAX_ROW):
                 raise BadFile()
-            if not isinstance(raw, dict) or not isinstance(raw.get("input"), str):
-                raise BadFile()
+            stored_type = validate_stored_cell(raw)
+            if stored_type == "empty":
+                continue
             inp = raw["input"]
             if inp.startswith("="):
                 ast = parse_formula(inp)
@@ -1310,13 +1349,85 @@ def build_sheets(data):
     return sheets, order
 
 
+def validate_history_history(hist):
+    if not isinstance(hist, dict):
+        raise BadFile()
+    if any(k not in {"log", "states", "undo", "redo"} for k in hist):
+        raise BadFile()
+    if "log" in hist:
+        log = hist["log"]
+        if not isinstance(log, list):
+            raise BadFile()
+        for entry in log:
+            if not isinstance(entry, dict):
+                raise BadFile()
+            if any(k not in {"actions", "order"} for k in entry):
+                raise BadFile()
+            if not isinstance(entry.get("actions"), list):
+                raise BadFile()
+            if "order" in entry:
+                order = entry["order"]
+                if not isinstance(order, list) or any(not isinstance(x, str) for x in order):
+                    raise BadFile()
+    if "states" in hist:
+        states = hist["states"]
+        if not isinstance(states, list):
+            raise BadFile()
+        for sd in states:
+            if not isinstance(sd, dict) or set(sd.keys()) != {"names", "sheets"}:
+                raise BadFile()
+            ss = sd["sheets"]
+            if not isinstance(ss, list) or not ss:
+                raise BadFile()
+            seen = set()
+            for s in ss:
+                if not isinstance(s, dict) or set(s.keys()) != {"name", "cells"}:
+                    raise BadFile()
+                if not valid_sheet_name(s["name"]) or s["name"] in seen:
+                    raise BadFile()
+                seen.add(s["name"])
+                if not isinstance(s["cells"], dict):
+                    raise BadFile()
+                for addr, raw in s["cells"].items():
+                    if not isinstance(addr, str):
+                        raise BadFile()
+                    validate_stored_cell(raw)
+            nn = sd["names"]
+            if not isinstance(nn, dict):
+                raise BadFile()
+            for name, ref in nn.items():
+                if not isinstance(name, str) or not is_range_name(name):
+                    raise BadFile()
+                if not isinstance(ref, str):
+                    raise BadFile()
+                parse_ref_string(ref)
+    for stack in ("undo", "redo"):
+        if stack not in hist:
+            continue
+        arr = hist[stack]
+        if not isinstance(arr, list):
+            raise BadFile()
+        states_len = len(hist["states"]) if "states" in hist else 0
+        for rec in arr:
+            if not isinstance(rec, dict) or not isinstance(rec.get("ops"), list):
+                raise BadFile()
+            before = rec.get("before")
+            after = rec.get("after")
+            if type(before) is not int or type(after) is not int:
+                raise BadFile()
+            if before < 0 or after < 0 or before >= states_len or after >= states_len:
+                raise BadFile()
+
+
 def build_names(data, sheets):
-    names_raw = data.get("names", {})
+    names_raw = data.get("names")
     if not isinstance(names_raw, dict):
         raise BadFile()
     names = {}
     for name, ref in names_raw.items():
-        if not isinstance(name, str) or not isinstance(ref, str):
+        if not isinstance(name, str) or not is_range_name(name):
+            raise BadFile()
+        if not isinstance(ref, str):
             raise BadFile()
         d = parse_ref_string(ref)
         if d[0] != "ref_error" and d[1] not in sheets:
@@ -1339,8 +1450,17 @@ def run_check(path):
             data = json.load(f)
         if not isinstance(data, dict):
             raise BadFile()
-        if data.get("v") != 2:
+        if any(k not in {"v", "rev", "sheets", "names", "history"} for k in data):
             raise BadFile()
+        if type(data.get("v")) is not int or data.get("v") != 2:
+            raise BadFile()
+        rev = data.get("rev")
+        if type(rev) is not int or rev < 0:
+            raise BadFile()
+        if "sheets" not in data or "names" not in data:
+            raise BadFile()
+        if "history" in data:
+            validate_history_history(data["history"])
         sheets, order = build_sheets(data)
         names = build_names(data, sheets)
         evaluate_book(sheets, names)
