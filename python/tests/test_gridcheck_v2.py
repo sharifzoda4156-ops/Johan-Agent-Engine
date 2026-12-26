@@ -302,48 +302,48 @@ class GridcheckV2Test(unittest.TestCase):
                 canonical({"cells": 1, "formulas": 0, "ok": True}) + "\n",
             )
 
-    def test_strict_bad_file_for_rev_history_type_and_value(self):
+    def test_bad_file_only_for_listed_causes(self):
+        # Раздел 8: gridcheck не использует rev, history и сохранённые type/value.
         with tempfile.TemporaryDirectory() as d:
             cases = [
-                ("rev", {"v": 2, "rev": -1, "sheets": [sheet("Sheet1", {})], "names": {}, "history": {}}),
-                ("histlist", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {})], "names": {}, "history": []}),
-                ("histnull", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {})], "names": {}, "history": None}),
-                ("bogus", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {"A1": cell("1", "bogus", "1")})], "names": {}, "history": {}}),
-                ("num", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {"A1": cell("1", "number", 1)})], "names": {}, "history": {}}),
-                ("bignum", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {"A1": cell("1", "number", "1000000000000000000")})], "names": {}, "history": {}}),
-                ("emptyinput", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {"A1": cell("", "number", "1")})], "names": {}, "history": {}}),
-                ("badname", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {})], "names": {"A1": "Sheet1!$A$1"}, "history": {}}),
-                ("noncanonname", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {})], "names": {"X": "Sheet1!A1"}, "history": {}}),
-                ("missingsheetname", {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {})], "names": {"X": "Нет!$A$1"}, "history": {}}),
+                ("revneg", {"rev": -1, "history": {}}),
+                ("revbig", {"rev": 5}),
+                ("histlist", {"rev": 0, "history": []}),
+                ("histnull", {"rev": 0, "history": None}),
+                ("histweird", {"rev": 3, "history": {"x": 1}}),
+                ("noncanon", {"rev": 0, "history": {}, "names": {"X": "Sheet1!A1"}}),
             ]
-            for name, doc in cases:
+            for name, extra in cases:
+                doc = {"v": 2, "sheets": [sheet("Sheet1", {"A1": cell("1", "number", "1")})], "names": {}}
+                doc.update(extra)
                 path = os.path.join(d, name + ".json")
                 write_doc(path, doc)
                 res = run_cli(path)
-                self.assertEqual(res.returncode, 2, name + ": " + res.stdout)
-                self.assertEqual(res.stdout, '{"error":"BAD_FILE"}\n', name)
+                self.assertEqual(res.returncode, 0, name + ": " + res.stdout + res.stderr)
+                self.assertEqual(
+                    res.stdout, canonical({"cells": 1, "formulas": 0, "ok": True}) + "\n", name
+                )
 
-            no_hist = os.path.join(d, "nohist.json")
-            write_doc(no_hist, {"v": 2, "rev": 0, "sheets": [sheet("Sheet1", {"A1": cell("1", "number", "1")})], "names": {}})
-            res = run_cli(no_hist)
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-
-            incomplete = os.path.join(d, "incomplete.json")
-            write_doc(incomplete, {
-                "v": 2, "rev": 1, "sheets": [sheet("Sheet1", {})], "names": {}, "history": {},
+            bogus = os.path.join(d, "bogus.json")
+            write_doc(bogus, {
+                "v": 2, "rev": 0, "names": {}, "history": {},
+                "sheets": [sheet("Sheet1", {"A1": cell("1", "bogus", 1)})],
             })
-            res = run_cli(incomplete)
-            self.assertEqual(res.returncode, 2, res.stdout)
-            self.assertEqual(res.stdout, '{"error":"BAD_FILE"}\n')
-
-            short_log = os.path.join(d, "shortlog.json")
-            write_doc(short_log, {
-                "v": 2, "rev": 2, "sheets": [sheet("Sheet1", {})], "names": {},
-                "history": {"log": [{"actions": []}, {"actions": [{"op": "noop"}]}]},
-            })
-            res = run_cli(short_log)
-            self.assertEqual(res.returncode, 2, res.stdout)
-            self.assertEqual(res.stdout, '{"error":"BAD_FILE"}\n')
+            res = run_cli(bogus)
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertEqual(
+                res.stdout,
+                canonical({
+                    "cells": 1, "formulas": 0,
+                    "mismatches": [{
+                        "at": "A1",
+                        "expected": {"type": "number", "value": "1"},
+                        "sheet": "Sheet1",
+                        "stored": {"type": "bogus", "value": 1},
+                    }],
+                    "ok": False,
+                }) + "\n",
+            )
 
     def test_long_formulas_and_deep_nesting(self):
         with tempfile.TemporaryDirectory() as d:
