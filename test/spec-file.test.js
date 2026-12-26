@@ -382,3 +382,21 @@ test('история не раздувается: состояния храня�
   o2.undo();
   assert.equal(o2.display('Sheet1!A5000'), '5000');
 });
+
+test('история линейна по числу ревизий: 600 отдельных правок не раздувают файл', { timeout: 30000 }, () => {
+  const dir = tmpDir();
+  const file = path.join(dir, 'book.json');
+  const b = createBook();
+  for (let i = 1; i <= 600; i++) b.apply(set('Sheet1', `A${i}`, String(i)));
+  b.save(file);
+  const size = fs.statSync(file).size;
+  assert.ok(size < 400 * 1024, `файл ${size} байт`);
+  const o = openBook(file);
+  assert.equal(o.rev, 600);
+  assert.equal(o.display('Sheet1!A600'), '600');
+  for (let i = 0; i < 600; i++) o.undo();
+  assert.equal(o.get('Sheet1!A1').type, 'empty');
+  for (let i = 0; i < 600; i++) o.redo();
+  assert.equal(o.display('Sheet1!A600'), '600');
+  assert.throws(() => o.redo(), (e) => e.code === 'NOTHING_TO_REDO');
+});
