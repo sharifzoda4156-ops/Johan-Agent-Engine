@@ -1,0 +1,6 @@
+{
+  "name": "notes-cli",
+  "version": "1.0.0",
+  "private": true,
+  "bin": { "notes": "src/index.js" }
+}
