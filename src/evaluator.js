@@ -1,7 +1,6 @@
-import { cellName, compareCells, parseCell } from './address.js';
+import { cellName } from './address.js';
 import { Range, acceptsRange, call, knownFunction, scalar } from './functions.js';
-import { parse } from './parser.js';
-import { CellError, Fail, SCALE, checked, compare, decimal, isError, relation, rounded, toNumber, toText } from './values.js';
+import { CellError, Fail, SCALE, checked, compare, isError, relation, rounded, toNumber, toText } from './values.js';
 
 function binary(op, left, right) {
   if (isError(left)) throw new Fail(left.code);
@@ -71,40 +70,3 @@ export function evaluate(tree, sheet, context) {
   return run(tree) ?? 0n;
 }
 
-// Adapter for the starter book while it still stores version 1 cells.
-export class Evaluator {
-  constructor(book) {
-    this.book = book;
-    this.cache = new Map();
-    this.active = new Set();
-  }
-
-  value(sheet, addr) {
-    const raw = this.book.sheetCells(sheet)?.[addr];
-    if (raw === undefined) return null;
-    if (typeof raw === 'number') return decimal(String(raw));
-    if (typeof raw !== 'string' || !raw.startsWith('=')) return raw;
-    const key = sheet + '!' + addr;
-    if (this.cache.has(key)) return this.cache.get(key);
-    if (this.active.has(key)) return new CellError('#CYCLE!');
-    this.active.add(key);
-    const book = this.book;
-    const evaluator = this;
-    const value = evaluate(parse(raw), sheet, {
-      name(name) { return book.nameRef(name) ? parse('=' + book.nameRef(name)) : null; },
-      hasSheet(name) { return book.sheetCells(name) !== undefined; },
-      value: this.value.bind(this),
-      *entries(target, start, end) {
-        for (const addr of Object.keys(book.sheetCells(target)).sort(compareCells)) {
-          const { row, col } = parseCell(addr);
-          if (row >= start.row && row <= end.row && col >= start.col && col <= end.col) {
-            yield { row, col, value: evaluator.value(target, addr) };
-          }
-        }
-      },
-    });
-    this.active.delete(key);
-    this.cache.set(key, value);
-    return value;
-  }
-}

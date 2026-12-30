@@ -29,27 +29,6 @@ export function parseCell(addr) {
 
 export const cellName = ({ row, col }) => colName(col) + row;
 
-/** "Sheet1!B7" -> { sheet: 'Sheet1', addr: 'B7' }; лист может быть в апострофах. */
-export function parseAddress(s) {
-  if (typeof s !== 'string') throw new BookError('VALIDATION', 'адрес должен быть строкой');
-  const i = s.lastIndexOf('!');
-  if (i < 1) throw new BookError('VALIDATION', `неверный адрес: ${s}`);
-  let sheet = s.slice(0, i);
-  if (sheet[0] === "'") sheet = sheet.slice(1, -1).replaceAll("''", "'");
-  return { sheet, addr: cellName(parseCell(s.slice(i + 1))) };
-}
-
-/** Все адреса прямоугольника построчно. */
-export function expandRange(from, to) {
-  const a = parseCell(from);
-  const b = parseCell(to);
-  const out = [];
-  for (let row = Math.min(a.row, b.row); row <= Math.max(a.row, b.row); row++) {
-    for (let col = Math.min(a.col, b.col); col <= Math.max(a.col, b.col); col++) out.push(cellName({ row, col }));
-  }
-  return out;
-}
-
 export function compareCells(a, b) {
   const x = parseCell(a);
   const y = parseCell(b);
