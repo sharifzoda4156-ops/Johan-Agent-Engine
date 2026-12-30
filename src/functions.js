@@ -45,7 +45,7 @@ function aggregate(name, args) {
       count++;
       continue;
     }
-    if (fromRange && typeof value !== 'bigint' || value === null) continue;
+    if (fromRange && typeof value !== 'bigint') continue;
     if (typeof value === 'string') { typeError = true; continue; }
     const number = toNumber(value);
     total += number;

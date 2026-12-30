@@ -1,24 +1,40 @@
 # gridbook
 
-Электронная таблица без окна: книга с листами и формулами, библиотека на Node.js, команда для терминала и сверка на Python.
+Электронная таблица без окна. Библиотека и команда работают на Node.js 22+, независимая сверка работает на Python 3.11+. Достаточно стандартных библиотек.
 
-```
-node src/cli.js budget.json set 'Sheet1!A1' 100
-node src/cli.js budget.json set 'Sheet1!A2' '=A1*1.2'
+```sh
+node src/cli.js budget.json set 'Sheet1!A1' 0.1
+node src/cli.js budget.json set 'Sheet1!A2' '=A1+0.2'
 node src/cli.js budget.json show
-npm test                                   # тесты Node.js и Python
-cd python && python3 -m gridcheck ФАЙЛ     # сверка файла
+node src/cli.js budget.json csv
+node src/cli.js budget.json undo
+node src/cli.js budget.json redo
+(cd python && python3 -m gridcheck ../budget.json)
+npm test
 ```
 
-| Модуль | Что делает |
-|---|---|
-| `src/book.js` | книга: чтение, правки, отмена |
-| `src/address.js` | адреса ячеек |
-| `src/lexer.js`, `src/parser.js` | разбор формул |
-| `src/evaluator.js`, `src/functions.js`, `src/values.js` | вычисление |
-| `src/shift.js` | поправка формул при вставке строк и переименовании листа |
-| `src/storage.js` | файл книги, формат в `docs/format.md` |
-| `src/csv.js`, `src/render.js`, `src/cli.js` | выгрузка, показ, команда |
-| `python/gridcheck/` | сверка |
+Команда `apply` принимает JSON-объект операции или массив операций. `show` и `csv` принимают необязательное имя листа. `get` печатает отображаемое значение ячейки.
 
-Правила формул: `docs/functions.md`. Пример книги: `examples/budget.json`.
+## Библиотека
+
+```js
+import { createBook, openBook } from './src/book.js';
+
+const book = createBook();
+const first = book.apply([
+  { op: 'set', at: 'Sheet1!A1', input: '0.1' },
+  { op: 'set', at: 'Sheet1!A2', input: '=A1+0.2' },
+]);
+book.apply({ op: 'insertRows', sheet: 'Sheet1', at: 1 });
+book.apply({ op: 'set', at: 'Sheet1!A1', input: '0.2' }, { base: first.rev });
+
+book.get('Sheet1!A3'); // { input: '=A2+0.2', type: 'number', value: '0.4' }
+book.save('budget.json');
+openBook('budget.json').undo();
+```
+
+`apply` принимает пачку атомарно и возвращает ревизию и применённые операции. `base` указывает ревизию, с которой начал автор правки. `undo` и `redo` восстанавливают целые пачки и создают новые ревизии. `get`, `display`, `cells`, `sheets` и `names` возвращают значения и содержимое книги. Для наблюдения за пересчётом передайте `{ onEvaluate(sheet, at) { … } }` в `createBook` или вторым аргументом в `openBook`.
+
+Числа округляются до 12 десятичных знаков, половина от нуля. Доступны перестройка строк и столбцов, перенос и копирование прямоугольников, операции с листами и именами. Правила значений и функций описаны в [docs/functions.md](docs/functions.md), формат книги и перенос старых файлов в [docs/format.md](docs/format.md).
+
+`python3 -m gridcheck ФАЙЛ` печатает одну строку JSON. Код 0 означает совпадение, код 1 сопровождается списком расхождений, код 2 означает ошибку файла. Пример для переноса версии 1 находится в [examples/budget.json](examples/budget.json).
