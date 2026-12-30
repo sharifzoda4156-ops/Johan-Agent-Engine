@@ -1,7 +1,7 @@
 import { cellName, compareCells, qualified } from './address.js';
 import { BookError } from './errors.js';
-import { capture, inverse, rebase, restoreState, structural } from './history.js';
-import { applyEvent, applyOperation, cloneState, emptyState, nameText, prepare, publicOperation } from './operations.js';
+import { capture, inverse, rebase, restoreState } from './history.js';
+import { applyEvent, applyOperation, cloneState, emptyState, isStructural, nameText, prepare, publicOperation } from './operations.js';
 import { markCycles, recalculate } from './recalculate.js';
 import { readFile, writeFile } from './storage.js';
 import { compareText, serializeValue, toText } from './values.js';
@@ -55,31 +55,34 @@ export class Book {
 
   apply(raw, { base = this.#rev } = {}) {
     if (!Number.isInteger(base) || base < 0 || base > this.#rev) throw new BookError('BAD_BASE');
-    let ops = Array.from(Array.isArray(raw) ? raw : [raw], prepare);
-    if (!ops.length) throw new BookError('VALIDATION');
-    if (base < this.#rev) {
-      if (ops.length > 1 && ops.some(structural)) throw new BookError('STALE_BASE');
-      const events = this.#journal.slice(base).flat();
-      ops = ops.map((op) => rebase(op, events));
+    const inputs = Array.isArray(raw) ? raw : [raw];
+    if (!inputs.length) throw new BookError('VALIDATION');
+    if (base < this.#rev && inputs.length > 1 && inputs.some((operation) => isStructural(operation?.op))) {
+      throw new BookError('STALE_BASE');
     }
+    const pendingEvents = base < this.#rev ? this.#journal.slice(base).flat() : [];
+    const result = [];
     const before = this.#state;
     const state = cloneState(before);
     const baseline = cloneState(before);
     const forced = new WeakSet();
     const events = [];
-    for (const op of ops) {
+    for (const input of inputs) {
+      const prepared = prepare(input);
+      const op = pendingEvents.length ? rebase(prepared, pendingEvents) : prepared;
       applyOperation(state, op, forced);
       if (op.event) {
         events.push(op.event);
         applyEvent(baseline, op.event, forced, { baseline: true });
       }
+      result.push(publicOperation(op));
     }
     recalculate(state, baseline, forced, this.#onEvaluate);
     this.#undo.push(capture(before, state, events));
     this.#redo.length = 0;
     this.#journal.push(events);
     this.#state = state;
-    return { rev: ++this.#rev, ops: ops.map(publicOperation) };
+    return { rev: ++this.#rev, ops: result };
   }
 
   #travel(forward) {

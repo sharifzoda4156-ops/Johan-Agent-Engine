@@ -4,10 +4,6 @@ import { cloneState } from './operations.js';
 import { mapReferences, print } from './parser.js';
 import { axisInterval, destination, transformReference } from './shift.js';
 
-export function structural(operation) {
-  return operation.event && operation.event.kind !== 'copy';
-}
-
 export function inverse(event) {
   switch (event.kind) {
     case 'axis': return { ...event, insert: !event.insert };

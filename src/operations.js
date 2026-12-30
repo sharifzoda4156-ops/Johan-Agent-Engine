@@ -15,6 +15,7 @@ const fields = new Map([
   ['addSheet', ['name', 'index']], ['renameSheet', ['sheet', 'name']], ['removeSheet', ['sheet']],
   ['defineName', ['name', 'ref']], ['removeName', ['name']],
 ]);
+export const isStructural = (op) => axes.has(op) || ['move', 'addSheet', 'renameSheet', 'removeSheet'].includes(op);
 const invalid = () => { throw new BookError('VALIDATION'); };
 
 export const nameText = (ref) => ref.type === 'error' ? ref.code : referenceText(ref, true);
@@ -194,6 +195,7 @@ export function applyEvent(state, event, forced, { baseline = false } = {}) {
         if (moving) continue;
       }
       if (to && (!copying || !baseline)) continue;
+      if (to && copying && baseline && cell.tree) forced.add(cell);
       let nextAt = at;
       if (kind === 'axis' && host === sheet) {
         const next = transformReference({ sheet, start: point, end: null }, host, host, event);

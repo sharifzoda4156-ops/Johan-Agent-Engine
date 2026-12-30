@@ -52,3 +52,15 @@ test('stale operations cross moves, renames and inverse actions', () => {
   book.undo();
   assert.deepEqual(book.apply(set('Results!B2', '9'), { base: 3 }).ops, [set('Sheet1!A1', '9')]);
 });
+
+test('redo reevaluates copied formulas whose canonical text matches the old destination', () => {
+  const calls = [];
+  const book = createBook({ onEvaluate: (sheet, at) => calls.push(at) });
+  book.apply([set('Sheet1!A1', '=1'), set('Sheet1!B1', '=1')]);
+  book.apply({ op: 'copy', from: 'Sheet1!A1', to: 'Sheet1!B1' });
+  assert.deepEqual(calls, ['A1', 'B1', 'B1']);
+  book.undo();
+  calls.length = 0;
+  book.redo();
+  assert.deepEqual(calls, ['B1']);
+});

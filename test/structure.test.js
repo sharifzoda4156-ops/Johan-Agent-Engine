@@ -73,3 +73,31 @@ test('deep chains and large sparse rectangles use populated addresses', () => {
     ...Array.from({ length: 1000 }, (_, i) => set('Sheet1!A' + (i + 1), '=SUM(Data!A1:ZZ100000)'))]);
   assert.equal(sparse.display('Sheet1!A1000'), '2');
 });
+
+test('only affected formulas recalculate when ranges resize or a missing sheet appears', () => {
+  const calls = [];
+  const book = createBook({ onEvaluate: (sheet, at) => calls.push(at) });
+  book.apply([{ op: 'addSheet', name: 'Data' },
+    { op: 'defineName', name: 'WINDOW', ref: 'Data!A1:A3' },
+    set('Data!A1', '2'), set('Sheet1!B1', '=SUM(WINDOW)'), set('Sheet1!B2', '=Data!A1'),
+    set('Sheet1!B3', '=NewData!A1'), set('Sheet1!B4', '=Missing!A1')]);
+  calls.length = 0;
+  book.apply({ op: 'insertRows', sheet: 'Data', at: 2 });
+  assert.deepEqual(calls, ['B1']);
+  calls.length = 0;
+  book.apply({ op: 'renameSheet', sheet: 'Data', name: 'NewData' });
+  assert.deepEqual(calls, ['B3']);
+  assert.equal(book.display('Sheet1!B3'), '2');
+  calls.length = 0;
+  book.apply({ op: 'addSheet', name: 'Missing' });
+  assert.deepEqual(calls, ['B4']);
+  assert.equal(book.display('Sheet1!B4'), '0');
+});
+
+test('batch failures report the first failing operation and preserve the original state', () => {
+  const book = createBook();
+  assert.throws(() => book.apply([set('Absent!A1', '1'), set('Sheet1!A1', '=1+')]), { code: 'NO_SHEET' });
+  assert.throws(() => book.apply([set('Sheet1!A1', '1'), { op: 'removeName', name: 'Absent' }]), { code: 'NO_NAME' });
+  assert.equal(book.rev, 0);
+  assert.deepEqual(book.cells('Sheet1'), []);
+});
