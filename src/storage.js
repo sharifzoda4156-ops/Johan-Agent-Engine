@@ -130,7 +130,7 @@ function readEvents(events) {
         break;
       }
       case 'rename': if (!validSheet(name)) badFile(); break;
-      case 'add': if (index !== undefined && !integer(index, 0)) badFile(); break;
+      case 'add': if (index !== undefined && (!Number.isInteger(index) || index < 0)) badFile(); break;
       case 'remove': break;
       default: badFile();
     }

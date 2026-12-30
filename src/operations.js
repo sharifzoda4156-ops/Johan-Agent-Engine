@@ -63,7 +63,7 @@ export function prepare(raw) {
       return { op, event: { kind: op, from, to } };
     }
     case 'addSheet':
-      if (Object.hasOwn(raw, 'index') && (!Number.isSafeInteger(raw.index) || raw.index < 0)) invalid();
+      if (Object.hasOwn(raw, 'index') && (!Number.isInteger(raw.index) || raw.index < 0)) invalid();
       return { op, event: raw.index === undefined ? { kind: 'add', sheet: raw.name }
         : { kind: 'add', sheet: raw.name, index: raw.index } };
     case 'renameSheet': return { op, event: { kind: 'rename', sheet: raw.sheet, name: raw.name } };

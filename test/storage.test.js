@@ -74,3 +74,16 @@ test('a failed replacement keeps the old file and removes its temporary file', (
   assert.equal(read(file), old);
   assert.deepEqual(fs.readdirSync(dir), ['book.json']);
 });
+
+test('sheet indices past the end append and survive history serialization', (t) => {
+  const file = path.join(directory(t), 'index.json');
+  const book = createBook();
+  book.apply({ op: 'addSheet', name: 'Last', index: 1e21 });
+  assert.deepEqual(book.sheets(), ['Sheet1', 'Last']);
+  book.save(file);
+  const reopened = openBook(file);
+  reopened.undo();
+  assert.deepEqual(reopened.sheets(), ['Sheet1']);
+  reopened.redo();
+  assert.deepEqual(reopened.sheets(), ['Sheet1', 'Last']);
+});

@@ -69,4 +69,3 @@ export function evaluate(tree, sheet, context) {
   }
   return run(tree) ?? 0n;
 }
-
