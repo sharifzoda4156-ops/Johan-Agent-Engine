@@ -1,12 +1,10 @@
-import { cellName, compareCells, parseCell, qualified, validSheet, validName } from './address.js';
+import { cellName, compareCells, qualified } from './address.js';
 import { BookError } from './errors.js';
 import { capture, inverse, rebase, restoreState, structural } from './history.js';
-import { applyEvent, applyOperation, cloneState, emptyState, nameText, prepare, publicOperation, refNode } from './operations.js';
-import { parse, print } from './parser.js';
-import { recalculate } from './recalculate.js';
-import { broken } from './shift.js';
+import { applyEvent, applyOperation, cloneState, emptyState, nameText, prepare, publicOperation } from './operations.js';
+import { markCycles, recalculate } from './recalculate.js';
 import { readFile, writeFile } from './storage.js';
-import { compareText, decimal, serializeValue, toText } from './values.js';
+import { compareText, serializeValue, toText } from './values.js';
 
 export { BookError } from './errors.js';
 
@@ -107,75 +105,22 @@ export class Book {
   undo() { return this.#travel(false); }
   redo() { return this.#travel(true); }
 
-  // The persistence stage replaces this version 1 bridge with a full history file.
   save(file) {
-    const sheets = [...this.#state.sheets].map(([name, cells]) => ({
-      name, cells: Object.fromEntries([...cells].map(([at, cell]) => [at, cell.tree ? cell.input : cell.value])),
-    }));
-    const names = Object.fromEntries(this.names().filter(({ ref }) => ref !== '#REF!')
-      .map(({ name, ref }) => [name, ref.replaceAll('$', '')]));
-    writeFile(file, { sheets, names });
+    writeFile(file, this.#state, this.#rev, { undo: this.#undo, redo: this.#redo, journal: this.#journal });
   }
 
   static open(file, options) {
     const book = new Book(options);
-    try {
-      const data = readFile(file);
-      const state = { sheets: new Map(), names: new Map() };
-      for (const { name, cells } of data.sheets) {
-        if (!validSheet(name) || state.sheets.has(name)) throw new BookError('BAD_FILE');
-        const entries = new Map();
-        state.sheets.set(name, entries);
-        for (const [at, raw] of Object.entries(cells)) {
-          if (at !== cellName(parseCell(at))) throw new BookError('BAD_FILE');
-          const cell = legacyCell(raw);
-          entries.set(at, cell);
-        }
-      }
-      if (!state.sheets.size) throw new BookError('BAD_FILE');
-      for (const [name, text] of Object.entries(data.names)) {
-        if (!validName(name)) throw new BookError('BAD_FILE');
-        const ref = refNode(qualified(text, { range: true, legacy: true }));
-        state.names.set(name, state.sheets.has(ref.sheet) ? ref : broken);
-      }
-      recalculate(state, { sheets: new Map(), names: new Map() }, new WeakSet(), book.#onEvaluate);
-      book.#state = state;
-      return book;
-    } catch (error) {
-      if (error.code === 'BAD_FILE') throw error;
-      throw new BookError('BAD_FILE');
-    }
+    const { state, legacy, rev, undo, redo, journal } = readFile(file);
+    if (legacy) recalculate(state, { sheets: new Map(), names: new Map() }, new WeakSet(), book.#onEvaluate);
+    else markCycles(state);
+    book.#state = state;
+    book.#rev = rev;
+    book.#undo = undo;
+    book.#redo = redo;
+    book.#journal = journal;
+    return book;
   }
-}
-
-function legacyCell(raw) {
-  if (typeof raw === 'boolean') return { input: toText(raw), value: raw };
-  if (typeof raw === 'number' && Number.isFinite(raw)) {
-    const shortest = String(raw);
-    const [significand, exponent] = shortest.split('e');
-    let plain = significand;
-    if (exponent !== undefined) {
-      const negative = significand.startsWith('-');
-      const [whole, fraction = ''] = significand.replace('-', '').split('.');
-      const digits = whole + fraction;
-      const point = whole.length + Number(exponent);
-      plain = point <= 0 ? '0.' + '0'.repeat(-point) + digits
-        : point >= digits.length ? digits.padEnd(point, '0') : digits.slice(0, point) + '.' + digits.slice(point);
-      if (negative) plain = '-' + plain;
-    }
-    const value = decimal(plain);
-    return { input: toText(value), value };
-  }
-  if (typeof raw !== 'string') throw new BookError('BAD_FILE');
-  if (raw.startsWith('=')) {
-    try {
-      const tree = parse(raw);
-      return { input: '=' + print(tree), tree, value: null };
-    } catch (error) {
-      if (error.code !== 'BAD_FORMULA') throw error;
-    }
-  }
-  return { input: "'" + raw, value: raw };
 }
 
 export const createBook = (options) => new Book(options);
