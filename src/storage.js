@@ -1,9 +1,10 @@
 // Файл книги, версия 1. Формат описан в docs/format.md.
+import { toText } from './values.js';
 import fs from 'node:fs';
 import { BookError } from './errors.js';
 
 export function writeFile(file, { sheets, names }) {
-  fs.writeFileSync(file, `${JSON.stringify({ version: 1, sheets, names }, null, 2)}\n`);
+  fs.writeFileSync(file, `${JSON.stringify({ version: 1, sheets, names }, (_, value) => typeof value === 'bigint' ? JSON.rawJSON(toText(value)) : value, 2)}\n`);
 }
 
 export function readFile(file) {

@@ -4,7 +4,7 @@ import { Evaluator } from './evaluator.js';
 import { parse } from './parser.js';
 import { renameInFormula, shiftRows } from './shift.js';
 import { readFile, writeFile } from './storage.js';
-import { parseInput, toText, typeOf } from './values.js';
+import { Fail, parseInput, toText, typeOf } from './values.js';
 
 /**
  * Книга: листы с ячейками. Ячейка хранит введённое: число, текст, логическое значение
@@ -101,7 +101,10 @@ export class Book {
     else if (input[0] === '=') {
       parse(input);
       cells[addr] = input;
-    } else cells[addr] = parseInput(input);
+    } else {
+      try { cells[addr] = parseInput(input); }
+      catch (error) { if (error instanceof Fail) throw new BookError('VALIDATION'); throw error; }
+    }
   }
 
   #shift(target, at, delta) {

@@ -3,11 +3,11 @@ import { BookError } from './errors.js';
 const PATTERNS = [
   ['space', /\s+/y],
   ['number', /[0-9]+(\.[0-9]+)?/y],
-  ['string', /"[^"]*"/y],
+  ['string', /"(?:[^"]|"")*"/y],
   ['quoted', /'(?:[^']|'')+'!/y],
-  ['sheet', /[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*!/y],
-  ['cell', /\$?[A-Za-z]{1,3}\$?[0-9]+(?![A-Za-z0-9_(])/y],
-  ['word', /[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_]*/y],
+  ['sheet', /[\p{L}_][\p{L}\p{Nd}_]*!/uy],
+  ['cell', /\$?[A-Za-z]{1,3}\$?[0-9]+(?![\p{L}\p{Nd}_])/uy],
+  ['word', /[\p{L}_][\p{L}\p{Nd}_]*/uy],
   ['error', /#REF!/y],
   ['symbol', /<>|<=|>=|[=<>&+\-*/(),:]/y],
 ];

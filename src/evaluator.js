@@ -1,9 +1,77 @@
-import { expandRange } from './address.js';
-import { FUNCTIONS, LAZY } from './functions.js';
+import { cellName, compareCells, parseCell } from './address.js';
+import { Range, acceptsRange, call, knownFunction, scalar } from './functions.js';
 import { parse } from './parser.js';
-import { CellError, Fail, isError, toNumber, toText } from './values.js';
+import { CellError, Fail, SCALE, checked, compare, decimal, isError, relation, rounded, toNumber, toText } from './values.js';
 
-/** Считает значения ячеек по требованию и помнит их до следующей правки. */
+function binary(op, left, right) {
+  if (isError(left)) throw new Fail(left.code);
+  if (isError(right)) throw new Fail(right.code);
+  const a = scalar(left);
+  const b = scalar(right);
+  switch (op) {
+    case '+': return checked(toNumber(a) + toNumber(b));
+    case '-': return checked(toNumber(a) - toNumber(b));
+    case '*': return checked(rounded(toNumber(a) * toNumber(b), SCALE));
+    case '/': return checked(rounded(toNumber(a) * SCALE, toNumber(b)));
+    case '&': return toText(a) + toText(b);
+    default: return relation(op, compare(a, b));
+  }
+}
+
+export function evaluate(tree, sheet, context) {
+  function run(node, wantsRange = false) {
+    try {
+      switch (node.type) {
+        case 'group': return run(node.arg, wantsRange);
+        case 'literal': return node.value;
+        case 'error': return new CellError(node.code);
+        case 'name': {
+          const ref = context.name(node.name);
+          return ref ? run(ref, wantsRange) : new CellError('#NAME?');
+        }
+        case 'ref': {
+          const target = node.sheet ?? sheet;
+          if (!context.hasSheet(target)) return new CellError('#REF!');
+          const get = (row, col) => context.value(target, cellName({ row, col }));
+          if (!wantsRange) return node.end ? new CellError('#VALUE!') : get(node.start.row, node.start.col);
+          const end = node.end ?? node.start;
+          return new Range(node.start, end, get, () => context.entries(target, node.start, end));
+        }
+        case 'unary': {
+          const value = toNumber(scalar(run(node.arg)));
+          return node.op === '-' ? -value : value;
+        }
+        case 'chain': {
+          let result = run(node.first);
+          for (const { op, node: term } of node.rest) {
+            if (isError(result)) break;
+            result = binary(op, result, run(term));
+          }
+          return result;
+        }
+        case 'call': {
+          const { name, args } = node;
+          if (name === 'IF') {
+            const selected = toNumber(scalar(run(args[0]))) !== 0n ? args[1] : args[2];
+            return selected ? run(selected) : false;
+          }
+          if (name === 'IFERROR') {
+            const value = run(args[0]);
+            return isError(value) ? run(args[1]) : value;
+          }
+          if (!knownFunction(name)) return new CellError('#NAME?');
+          return call(name, args.map((arg, i) => run(arg, acceptsRange(name, i))));
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof Fail)) throw error;
+      return new CellError(error.code);
+    }
+  }
+  return run(tree) ?? 0n;
+}
+
+// Adapter for the starter book while it still stores version 1 cells.
 export class Evaluator {
   constructor(book) {
     this.book = book;
@@ -12,89 +80,31 @@ export class Evaluator {
   }
 
   value(sheet, addr) {
-    const cells = this.book.sheetCells(sheet);
-    if (!cells) return new CellError('#REF!');
-    const raw = cells[addr];
+    const raw = this.book.sheetCells(sheet)?.[addr];
     if (raw === undefined) return null;
-    if (typeof raw !== 'string' || raw[0] !== '=') return raw;
-
-    const id = `${sheet}!${addr}`;
-    if (this.cache.has(id)) return this.cache.get(id);
-    if (this.active.has(id)) return new CellError('#CYCLE!');
-    this.active.add(id);
-    let value;
-    try {
-      value = this.evaluate(parse(raw), sheet);
-      if (value === null) value = 0;
-      if (Array.isArray(value)) value = new CellError('#VALUE!');
-    } catch (e) {
-      if (!(e instanceof Fail)) throw e;
-      value = new CellError(e.code);
-    }
-    this.active.delete(id);
-    this.cache.set(id, value);
+    if (typeof raw === 'number') return decimal(String(raw));
+    if (typeof raw !== 'string' || !raw.startsWith('=')) return raw;
+    const key = sheet + '!' + addr;
+    if (this.cache.has(key)) return this.cache.get(key);
+    if (this.active.has(key)) return new CellError('#CYCLE!');
+    this.active.add(key);
+    const book = this.book;
+    const evaluator = this;
+    const value = evaluate(parse(raw), sheet, {
+      name(name) { return book.nameRef(name) ? parse('=' + book.nameRef(name)) : null; },
+      hasSheet(name) { return book.sheetCells(name) !== undefined; },
+      value: this.value.bind(this),
+      *entries(target, start, end) {
+        for (const addr of Object.keys(book.sheetCells(target)).sort(compareCells)) {
+          const { row, col } = parseCell(addr);
+          if (row >= start.row && row <= end.row && col >= start.col && col <= end.col) {
+            yield { row, col, value: evaluator.value(target, addr) };
+          }
+        }
+      },
+    });
+    this.active.delete(key);
+    this.cache.set(key, value);
     return value;
-  }
-
-  evaluate(node, sheet) {
-    switch (node.type) {
-      case 'literal':
-        return node.value;
-      case 'error':
-        throw new Fail(node.code);
-      case 'ref':
-        return this.value(node.sheet ?? sheet, node.addr);
-      case 'range':
-        return expandRange(node.from, node.to).map((addr) => this.value(node.sheet ?? sheet, addr));
-      case 'name': {
-        const ref = this.book.nameRef(node.name);
-        if (!ref) throw new Fail('#NAME?');
-        return this.evaluate(parse(`=${ref}`), sheet);
-      }
-      case 'unary': {
-        const v = toNumber(this.scalar(node.arg, sheet));
-        return node.op === '-' ? -v : v;
-      }
-      case 'binary':
-        return this.binary(node.op, this.scalar(node.left, sheet), this.scalar(node.right, sheet));
-      case 'call':
-        return this.call(node, sheet);
-      default:
-        throw new Error(`неизвестный узел ${node.type}`);
-    }
-  }
-
-  scalar(node, sheet) {
-    const v = this.evaluate(node, sheet);
-    if (Array.isArray(v)) throw new Fail('#VALUE!');
-    if (isError(v)) throw new Fail(v.code);
-    return v;
-  }
-
-  call({ name, args }, sheet) {
-    if (LAZY[name]) return LAZY[name]((arg) => this.evaluate(arg, sheet), ...args);
-    const fn = FUNCTIONS[name];
-    if (!fn) throw new Fail('#NAME?');
-    return fn(...args.map((arg) => this.evaluate(arg, sheet)));
-  }
-
-  binary(op, a, b) {
-    switch (op) {
-      case '+': return toNumber(a) + toNumber(b);
-      case '-': return toNumber(a) - toNumber(b);
-      case '*': return toNumber(a) * toNumber(b);
-      case '/': {
-        const d = toNumber(b);
-        if (d === 0) throw new Fail('#DIV/0!');
-        return toNumber(a) / d;
-      }
-      case '&': return toText(a) + toText(b);
-      case '=': return a === b;
-      case '<>': return a !== b;
-      case '<': return a < b;
-      case '<=': return a <= b;
-      case '>': return a > b;
-      default: return a >= b;
-    }
   }
 }
