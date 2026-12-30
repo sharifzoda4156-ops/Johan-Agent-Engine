@@ -129,7 +129,7 @@ function transformFormula(cell, host, nextHost, event, forced, touchedNames, mov
   return next;
 }
 
-export function applyEvent(state, event, forced, { baseline = false, undoing = false } = {}) {
+export function applyEvent(state, event, forced, { baseline = false } = {}) {
   const { kind, sheet } = event;
   if (kind === 'add') {
     if (baseline) return;
@@ -187,7 +187,7 @@ export function applyEvent(state, event, forced, { baseline = false, undoing = f
           placed = { ...cell };
           if (cell.tree) placed = rewrite(placed, (ref) => copyReference(ref, rows, cols), forced, true);
         } else {
-          placed = transformFormula(cell, host, target.sheet, event, forced, touchedNames, !baseline || !undoing);
+          placed = transformFormula(cell, host, target.sheet, event, forced, touchedNames, true);
         }
         transferred.push([cellName(offset(point, rows, cols)), placed]);
         if (moving) continue;

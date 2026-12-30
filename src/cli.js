@@ -11,6 +11,7 @@ gridbook ФАЙЛ get ЛИСТ!A1        значение ячейки
 gridbook ФАЙЛ set ЛИСТ!A1 ВВОД   записать число, текст или формулу
 gridbook ФАЙЛ apply JSON         применить операцию или массив операций
 gridbook ФАЙЛ undo               отменить последнюю правку
+gridbook ФАЙЛ redo               повторить отменённую правку
 gridbook ФАЙЛ csv [ЛИСТ]         выгрузить лист в CSV
 `;
 
@@ -25,6 +26,7 @@ function run([file, command, ...args]) {
     case 'set': return change(() => book.apply({ op: 'set', at: args[0], input: args[1] ?? '' }));
     case 'apply': return change(() => book.apply(JSON.parse(args[0])));
     case 'undo': return change(() => book.undo());
+    case 'redo': return change(() => book.redo());
     default: throw new BookError('VALIDATION', `неизвестная команда ${command}`);
   }
 }

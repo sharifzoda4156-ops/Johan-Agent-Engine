@@ -1,5 +1,6 @@
 import { cellName, compareCells, parseCell, qualified, validSheet, validName } from './address.js';
 import { BookError } from './errors.js';
+import { capture, inverse, rebase, restoreState, structural } from './history.js';
 import { applyEvent, applyOperation, cloneState, emptyState, nameText, prepare, publicOperation, refNode } from './operations.js';
 import { parse, print } from './parser.js';
 import { recalculate } from './recalculate.js';
@@ -12,6 +13,8 @@ export { BookError } from './errors.js';
 export class Book {
   #state = emptyState();
   #undo = [];
+  #redo = [];
+  #journal = [];
   #rev = 0;
   #onEvaluate;
 
@@ -52,28 +55,57 @@ export class Book {
     });
   }
 
-  apply(raw) {
-    const ops = (Array.isArray(raw) ? raw : [raw]).map(prepare);
+  apply(raw, { base = this.#rev } = {}) {
+    if (!Number.isInteger(base) || base < 0 || base > this.#rev) throw new BookError('BAD_BASE');
+    let ops = Array.from(Array.isArray(raw) ? raw : [raw], prepare);
     if (!ops.length) throw new BookError('VALIDATION');
+    if (base < this.#rev) {
+      if (ops.length > 1 && ops.some(structural)) throw new BookError('STALE_BASE');
+      const events = this.#journal.slice(base).flat();
+      ops = ops.map((op) => rebase(op, events));
+    }
     const before = this.#state;
     const state = cloneState(before);
     const baseline = cloneState(before);
     const forced = new WeakSet();
+    const events = [];
     for (const op of ops) {
       applyOperation(state, op, forced);
-      if (op.event) applyEvent(baseline, op.event, forced, { baseline: true });
+      if (op.event) {
+        events.push(op.event);
+        applyEvent(baseline, op.event, forced, { baseline: true });
+      }
     }
     recalculate(state, baseline, forced, this.#onEvaluate);
-    this.#undo.push(before);
+    this.#undo.push(capture(before, state, events));
+    this.#redo.length = 0;
+    this.#journal.push(events);
     this.#state = state;
     return { rev: ++this.#rev, ops: ops.map(publicOperation) };
   }
 
-  undo() {
-    if (!this.#undo.length) throw new BookError('NOTHING_TO_UNDO');
-    this.#state = this.#undo.pop();
+  #travel(forward) {
+    const source = forward ? this.#redo : this.#undo;
+    const target = forward ? this.#undo : this.#redo;
+    if (!source.length) throw new BookError(forward ? 'NOTHING_TO_REDO' : 'NOTHING_TO_UNDO');
+    const action = source.at(-1);
+    const state = restoreState(this.#state, action, forward);
+    const events = forward ? action.events : action.events.slice().reverse().map(inverse).filter(Boolean);
+    const baseline = cloneState(this.#state);
+    const forced = new WeakSet();
+    const evaluateEvents = forward ? events : action.events.slice().reverse()
+      .map((event) => event.kind === 'copy' ? event : inverse(event)).filter(Boolean);
+    for (const event of evaluateEvents) applyEvent(baseline, event, forced, { baseline: true });
+    recalculate(state, baseline, forced, this.#onEvaluate);
+    source.pop();
+    target.push(action);
+    this.#journal.push(events);
+    this.#state = state;
     return { rev: ++this.#rev };
   }
+
+  undo() { return this.#travel(false); }
+  redo() { return this.#travel(true); }
 
   // The persistence stage replaces this version 1 bridge with a full history file.
   save(file) {

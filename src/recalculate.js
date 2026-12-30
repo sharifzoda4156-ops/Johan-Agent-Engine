@@ -139,7 +139,9 @@ export function recalculate(state, baseline, forced, beforeEvaluate) {
     if (!node.cycle) continue;
     const previous = baseline.sheets.get(node.sheet)?.get(node.at);
     const value = previous?.cycle ? previous.value : new CellError('#CYCLE!');
-    state.sheets.get(node.sheet).set(node.at, { ...node.cell, value, cycle: true });
+    if (!node.cell.cycle || !sameValue(node.cell.value, value)) {
+      state.sheets.get(node.sheet).set(node.at, { ...node.cell, value, cycle: true });
+    }
   }
   for (const node of order) {
     if (node.cycle) continue;
