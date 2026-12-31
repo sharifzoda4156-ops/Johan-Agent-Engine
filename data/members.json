@@ -1,0 +1,103 @@
+[
+  {
+    "id": 1,
+    "name": "Зарина Каримова",
+    "phone": "+992901112233",
+    "email": "zarina@example.com",
+    "voice": "сопрано",
+    "lastVisit": "2026-12-27"
+  },
+  {
+    "id": 2,
+    "name": "Каримова Зарина",
+    "phone": "901112233",
+    "email": "",
+    "voice": "сопрано",
+    "lastVisit": "2026-11-15"
+  },
+  {
+    "id": 3,
+    "name": "зарина  каримова",
+    "phone": "",
+    "email": "Zarina@example.com",
+    "voice": "",
+    "lastVisit": "2026-09-01",
+    "note": "казначей"
+  },
+  {
+    "id": 4,
+    "name": "Алишер Назаров",
+    "phone": "+992935554411",
+    "email": "alisher.n@example.com",
+    "voice": "бас",
+    "lastVisit": "2026-12-20"
+  },
+  {
+    "id": 5,
+    "name": "Алишер Назаров",
+    "phone": "+992918887766",
+    "email": "",
+    "voice": "тенор",
+    "lastVisit": "2026-12-27",
+    "note": "новенький"
+  },
+  {
+    "id": 6,
+    "name": "Мадина Юсупова",
+    "phone": "+992900000101",
+    "email": "madina@example.com",
+    "voice": "альт",
+    "lastVisit": "2026-12-27"
+  },
+  {
+    "id": 7,
+    "name": "Сабрина Юсупова",
+    "phone": "+992900000101",
+    "email": "",
+    "voice": "сопрано",
+    "lastVisit": "2026-12-27",
+    "note": "дочка Мадины"
+  },
+  {
+    "id": 8,
+    "name": "Фируза Шарипова",
+    "phone": "+992907654321",
+    "email": "firuza@example.com",
+    "voice": "альт",
+    "lastVisit": "2026-05-10",
+    "note": "в декрете до весны"
+  },
+  {
+    "id": 9,
+    "name": "Бахтиёр Сафаров",
+    "phone": "+992902223344",
+    "email": "",
+    "voice": "бас",
+    "lastVisit": "2026-07-02"
+  },
+  {
+    "id": 10,
+    "name": "Нигина Одинаева",
+    "phone": "+992904445566",
+    "email": "nigina@example.com",
+    "voice": "сопрано",
+    "lastVisit": "2026-10-25"
+  },
+  {
+    "id": 11,
+    "name": "Далер Рахимов",
+    "phone": "+992905556677",
+    "email": "daler@example.com",
+    "voice": "тенор",
+    "lastVisit": null,
+    "note": "концертмейстер"
+  },
+  {
+    "id": 12,
+    "name": "Бахтиер Сафаров",
+    "phone": "902223344",
+    "email": "bakhtiyor@example.com",
+    "voice": "бас",
+    "lastVisit": "2026-03-11"
+  }
+]
