@@ -1,0 +1,12 @@
+sent 1 +992901007919
+sent 2 +992901015838
+sent 3 +992901023757
+sent 4 +992901031676
+sent 5 +992901039595
+sent 6 +992901047514
+sent 7 +992901055433
+sent 8 +992901063352
+sent 9 +992901071271
+bin/send.rb: in 'Net::BufferedIO#rbuf_fill': Net::ReadTimeout with #<TCPSocket:(closed)> (Net::ReadTimeout)
+	from lib/gateway.rb:20:in 'Gateway#deliver'
+	from bin/send.rb:10
