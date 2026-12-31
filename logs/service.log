@@ -1,0 +1,13 @@
+2026/12/27 23:58:11 order ord-88121 accepted
+2026/12/28 00:00:02 notify: accounting is down (502)
+2026/12/28 00:00:12 order ord-88121 accepted
+2026/12/28 00:00:22 order ord-88121 accepted
+2026/12/28 01:14:40 order ord-88134 accepted
+2026/12/28 01:14:40 order ord-88135 accepted
+fatal error: concurrent map writes
+
+goroutine 4117 [running]:
+main.(*Store).Take(0xc000124000, {0xc000312040, 0x6}, 0x2)
+	/opt/sklad/store.go:30 +0x8a
+main.(*Server).order(0xc00011c000, {0x74d0a0, 0xc00044e000}, 0xc000150300)
+	/opt/sklad/main.go:58 +0x1c4
